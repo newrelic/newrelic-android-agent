@@ -89,7 +89,11 @@ public final class NewRelic {
     public NewRelic usingCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCollectorAddress"));
-
+        if (!address.endsWith(".newrelic.com")) {
+            log.warn("Non-default collector address configured: " + address);
+            StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                    .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom"));
+        }
         agentConfiguration.setCollectorHost(address);
         return this;
     }
@@ -97,7 +101,11 @@ public final class NewRelic {
     public NewRelic usingCrashCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress"));
-
+        if (!address.endsWith(".newrelic.com")) {
+            log.warn("Non-default collector address configured: " + address);
+            StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                    .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress/Custom"));
+        }
         agentConfiguration.setCrashCollectorHost(address);
         return this;
     }
