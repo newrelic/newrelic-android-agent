@@ -13,6 +13,12 @@ on:
   pull_request:
     branches: ["main", "release/*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Artifact version override. Snapshot builds only (must end in -SNAPSHOT); empty uses gradle.properties'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       version:
