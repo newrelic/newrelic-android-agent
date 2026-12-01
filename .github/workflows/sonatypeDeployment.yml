@@ -6,6 +6,8 @@ permissions:
 #   maven-central   releases: dispatch on main or a release tag
 #   maven-snapshots -SNAPSHOT builds: the nightly (develop) or a dispatch on a release/* branch
 # Pull requests only run the dry_run job, which references no secrets.
+# The ref and version inputs are for snapshot builds only (develop or release/*, -SNAPSHOT versions);
+# a release builds the triggering ref, and publishing runs only in the official repository.
 
 on:
   pull_request:
@@ -51,10 +53,30 @@ jobs:
 
   publish_release:
       name: Publish artifacts
-      if: github.event_name != 'pull_request'
+      if: github.event_name != 'pull_request' && github.repository == 'newrelic/newrelic-android-agent'
       environment: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
       runs-on: ubuntu-latest
       steps:
+        - name: Validate publish inputs
+          env:
+            TARGET_ENV: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
+            REF_INPUT: ${{ inputs.ref }}
+            VERSION_INPUT: ${{ inputs.version }}
+          run: |
+            # Free ref and version inputs are for snapshot builds only; a release builds the triggering ref.
+            case "$TARGET_ENV" in
+              maven-central)
+                [ -z "$REF_INPUT" ] || { echo "::error::releases build the triggering ref; the ref input is for snapshots only"; exit 1; }
+                [ -z "$VERSION_INPUT" ] || { echo "::error::releases take their version from gradle.properties; the version input is for snapshots only"; exit 1; }
+                ;;
+              maven-snapshots)
+                case "$REF_INPUT" in
+                  ''|develop|release/*) ;;
+                  *) echo "::error::snapshots build develop or a release/* branch (got '$REF_INPUT')"; exit 1 ;;
+                esac
+                ;;
+              *) echo "::error::unknown publish environment '$TARGET_ENV'"; exit 1 ;;
+            esac
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           with:
             ref: ${{ inputs.ref || github.sha }}
@@ -116,10 +138,30 @@ jobs:
 
   publish_mono_release:
      name: Publish Mono artifacts
-     if: github.event_name != 'pull_request'
+     if: github.event_name != 'pull_request' && github.repository == 'newrelic/newrelic-android-agent'
      environment: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
      runs-on: ubuntu-latest
      steps:
+       - name: Validate publish inputs
+         env:
+           TARGET_ENV: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
+           REF_INPUT: ${{ inputs.ref }}
+           VERSION_INPUT: ${{ inputs.version }}
+         run: |
+           # Free ref and version inputs are for snapshot builds only; a release builds the triggering ref.
+           case "$TARGET_ENV" in
+             maven-central)
+               [ -z "$REF_INPUT" ] || { echo "::error::releases build the triggering ref; the ref input is for snapshots only"; exit 1; }
+               [ -z "$VERSION_INPUT" ] || { echo "::error::releases take their version from gradle.properties; the version input is for snapshots only"; exit 1; }
+               ;;
+             maven-snapshots)
+               case "$REF_INPUT" in
+                 ''|develop|release/*) ;;
+                 *) echo "::error::snapshots build develop or a release/* branch (got '$REF_INPUT')"; exit 1 ;;
+               esac
+               ;;
+             *) echo "::error::unknown publish environment '$TARGET_ENV'"; exit 1 ;;
+           esac
        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
          with:
            ref: ${{ inputs.ref || github.sha }}
