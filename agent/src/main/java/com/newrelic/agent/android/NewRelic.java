@@ -110,7 +110,7 @@ public final class NewRelic {
         return this;
     }
 
-    private void warnIfCustomHost(String address, String apiName) {
+    private static void warnIfCustomHost(String address, String apiName) {
         if (AgentConfiguration.isCustomCollectorHost(address)) {
             log.warn(apiName + ": non-default collector address configured: " + toHost(address));
             StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
