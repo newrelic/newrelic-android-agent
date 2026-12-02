@@ -126,6 +126,8 @@ public class NewRelicTest {
         NewRelic.started = false;
         NewRelic.isShutdown = false;
 
+        StatsEngine.reset();
+
         nrInstance = NewRelic.withApplicationToken(APP_TOKEN).withLogLevel(AgentLog.DEBUG);
         Assert.assertNotNull(nrInstance);
 
@@ -245,12 +247,16 @@ public class NewRelicTest {
 
     @Test
     public void testUsingCollectorAddressWithNullAddress() {
+        String defaultHost = agentConfiguration.getCollectorHost();
         nrInstance.usingCollectorAddress(null);
+        Assert.assertEquals("Should not change collector host for null address", defaultHost, agentConfiguration.getCollectorHost());
     }
 
     @Test
     public void testUsingCollectorAddressWithEmptyAddress() {
+        String defaultHost = agentConfiguration.getCollectorHost();
         nrInstance.usingCollectorAddress("");
+        Assert.assertEquals("Should not change collector host for empty address", defaultHost, agentConfiguration.getCollectorHost());
     }
 
     @Test
@@ -288,12 +294,16 @@ public class NewRelicTest {
 
     @Test
     public void testUsingCrashCollectorAddressWithNullAddress() {
+        String defaultHost = agentConfiguration.getCrashCollectorHost();
         nrInstance.usingCrashCollectorAddress(null);
+        Assert.assertEquals("Should not change crash collector host for null address", defaultHost, agentConfiguration.getCrashCollectorHost());
     }
 
     @Test
     public void testUsingCrashCollectorAddressWithEmptyAddress() {
+        String defaultHost = agentConfiguration.getCrashCollectorHost();
         nrInstance.usingCrashCollectorAddress("");
+        Assert.assertEquals("Should not change crash collector host for empty address", defaultHost, agentConfiguration.getCrashCollectorHost());
     }
 
     @Test
