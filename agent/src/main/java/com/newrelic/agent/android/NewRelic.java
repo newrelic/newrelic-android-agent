@@ -89,11 +89,11 @@ public final class NewRelic {
     public NewRelic usingCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCollectorAddress"));
-        if (!address.endsWith(".newrelic.com")) {
-            log.warn("Non-default collector address configured: " + address);
-            StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
-                    .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom"));
+        if (TextUtils.isEmpty(address)) {
+            log.warn("usingCollectorAddress was given an EMPTY value for the address");
+            return this;
         }
+        warnIfCustomHost(address, "usingCollectorAddress");
         agentConfiguration.setCollectorHost(address);
         return this;
     }
@@ -101,13 +101,29 @@ public final class NewRelic {
     public NewRelic usingCrashCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress"));
-        if (!address.endsWith(".newrelic.com")) {
-            log.warn("Non-default collector address configured: " + address);
-            StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
-                    .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress/Custom"));
+        if (TextUtils.isEmpty(address)) {
+            log.warn("usingCrashCollectorAddress was given an EMPTY value for the address");
+            return this;
         }
+        warnIfCustomHost(address, "usingCrashCollectorAddress");
         agentConfiguration.setCrashCollectorHost(address);
         return this;
+    }
+
+    private void warnIfCustomHost(String address, String apiName) {
+        if (AgentConfiguration.isCustomCollectorHost(address)) {
+            log.warn(apiName + ": non-default collector address configured: " + toHost(address));
+            StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                    .replace(MetricNames.TAG_NAME, apiName + "/Custom"));
+        }
+    }
+
+    private static String toHost(String address) {
+        try {
+            return new URL(address).getHost();
+        } catch (MalformedURLException e) {
+            return address;
+        }
     }
 
     /**
