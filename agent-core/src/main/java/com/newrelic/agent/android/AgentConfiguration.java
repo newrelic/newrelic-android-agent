@@ -145,6 +145,13 @@ public class AgentConfiguration implements HarvestConfigurable {
         this.crashCollectorHost = crashCollectorHost;
     }
 
+    static boolean isCustomCollectorHost(String address) {
+        if (address == null || address.isEmpty()) {
+            return false;
+        }
+        return !address.endsWith(".newrelic.com") && !address.endsWith(".nr-data.net");
+    }
+
     public boolean useSsl() {
         return useSsl;
     }
