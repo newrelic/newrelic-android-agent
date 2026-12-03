@@ -8,7 +8,6 @@ package com.newrelic.agent.android;
 
 import android.content.Context;
 import android.text.TextUtils;
-
 import com.newrelic.agent.android.agentdata.AgentDataController;
 import com.newrelic.agent.android.analytics.AnalyticsAttribute;
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
@@ -45,6 +44,8 @@ import com.newrelic.agent.android.util.OfflineStorage;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,8 +121,10 @@ public final class NewRelic {
 
     private static String toHost(String address) {
         try {
-            return new URL(address).getHost();
-        } catch (MalformedURLException e) {
+            URI validAddress = new URL(address).toURI();
+            String hostname = validAddress.getHost();
+            return hostname != null ? hostname : address;
+        } catch (MalformedURLException  | URISyntaxException  e) {
             return address;
         }
     }
