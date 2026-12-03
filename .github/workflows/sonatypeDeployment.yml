@@ -2,10 +2,23 @@ name: Sonatype Deployment
 permissions:
   contents: read
 
+# Publishing runs only in a protected GitHub Environment, never on pull requests:
+#   maven-central   releases: dispatch on main or a release tag
+#   maven-snapshots -SNAPSHOT builds: the nightly (develop) or a dispatch on a release/* branch
+# Pull requests only run the dry_run job, which references no secrets.
+# The ref and version inputs are for snapshot builds only (develop or release/*, -SNAPSHOT versions);
+# a release builds the triggering ref, and publishing runs only in the official repository.
+
 on:
   pull_request:
     branches: ["main", "release/*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Artifact version override. Snapshot builds only (must end in -SNAPSHOT); empty uses gradle.properties'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       version:
@@ -18,12 +31,58 @@ on:
         required: false
         type: string
         default: ''
+      environment:
+        description: 'GitHub Environment to publish under. Default: maven-central on main or a tag, else maven-snapshots'
+        required: false
+        type: string
+        default: ''
 
 jobs:
-  publish_release:
-      name: Publish artifacts
+  # Pull requests only prove the artifacts build. This job references no secrets
+  # and no environment, so a PR can never publish or sign.
+  dry_run:
+      name: Build artifacts (dry run)
+      if: github.event_name == 'pull_request'
       runs-on: ubuntu-latest
       steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        - name: Setup JDK 17
+          uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+          with:
+            java-version: '17'
+            distribution: 'temurin'
+            cache: 'gradle'
+        - name: Publish to the local Maven repository
+          run: ./gradlew clean publishToMavenLocal --max-workers 1
+        - name: Publish mono artifacts to the local Maven repository
+          run: ./gradlew clean publishToMavenLocal --max-workers 1 -PmonoEnabled=true
+
+  publish_release:
+      name: Publish artifacts
+      if: github.event_name != 'pull_request' && github.repository == 'newrelic/newrelic-android-agent'
+      environment: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
+      runs-on: ubuntu-latest
+      steps:
+        - name: Validate publish inputs
+          env:
+            TARGET_ENV: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
+            REF_INPUT: ${{ inputs.ref }}
+            VERSION_INPUT: ${{ inputs.version }}
+          run: |
+            # Free ref and version inputs are for snapshot builds only; a release builds the triggering ref.
+            case "$TARGET_ENV" in
+              maven-central)
+                [ -z "$REF_INPUT" ] || { echo "::error::releases build the triggering ref; the ref input is for snapshots only"; exit 1; }
+                [ -z "$VERSION_INPUT" ] || { echo "::error::releases take their version from gradle.properties; the version input is for snapshots only"; exit 1; }
+                ;;
+              maven-snapshots)
+                case "$REF_INPUT" in
+                  ''|develop|release/*) ;;
+                  *) echo "::error::snapshots build develop or a release/* branch (got '$REF_INPUT')"; exit 1 ;;
+                esac
+                ;;
+              *) echo "::error::unknown publish environment '$TARGET_ENV'"; exit 1 ;;
+            esac
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           with:
             ref: ${{ inputs.ref || github.sha }}
@@ -41,7 +100,16 @@ jobs:
             ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.SIGNING_PASSWORD }}
             ORG_GRADLE_PROJECT_signingKey: ${{ secrets.SIGNING_KEY }}
             VERSION_OVERRIDE: ${{ inputs.version }}
+            TARGET_ENV: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
           run: |
+            if [ "$TARGET_ENV" = "maven-snapshots" ]; then
+              # snapshot credentials must never stage a release version
+              [ -n "$VERSION_OVERRIDE" ] || VERSION_OVERRIDE="$(grep '^newrelic\.agent\.version' gradle.properties | sed 's/.*=[[:space:]]*\([0-9][0-9.]*\).*/\1/')-SNAPSHOT"
+              case "$VERSION_OVERRIDE" in
+                *-SNAPSHOT) ;;
+                *) echo "::error::maven-snapshots only publishes -SNAPSHOT versions (got '$VERSION_OVERRIDE')"; exit 1 ;;
+              esac
+            fi
             if [ -n "$VERSION_OVERRIDE" ]; then
               ./gradlew clean publishToSonatype closeSonatypeStagingRepository \
                 --max-workers 1 "-Pnewrelic.agent.version=$VERSION_OVERRIDE"
@@ -76,8 +144,30 @@ jobs:
 
   publish_mono_release:
      name: Publish Mono artifacts
+     if: github.event_name != 'pull_request' && github.repository == 'newrelic/newrelic-android-agent'
+     environment: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
      runs-on: ubuntu-latest
      steps:
+       - name: Validate publish inputs
+         env:
+           TARGET_ENV: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
+           REF_INPUT: ${{ inputs.ref }}
+           VERSION_INPUT: ${{ inputs.version }}
+         run: |
+           # Free ref and version inputs are for snapshot builds only; a release builds the triggering ref.
+           case "$TARGET_ENV" in
+             maven-central)
+               [ -z "$REF_INPUT" ] || { echo "::error::releases build the triggering ref; the ref input is for snapshots only"; exit 1; }
+               [ -z "$VERSION_INPUT" ] || { echo "::error::releases take their version from gradle.properties; the version input is for snapshots only"; exit 1; }
+               ;;
+             maven-snapshots)
+               case "$REF_INPUT" in
+                 ''|develop|release/*) ;;
+                 *) echo "::error::snapshots build develop or a release/* branch (got '$REF_INPUT')"; exit 1 ;;
+               esac
+               ;;
+             *) echo "::error::unknown publish environment '$TARGET_ENV'"; exit 1 ;;
+           esac
        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
          with:
            ref: ${{ inputs.ref || github.sha }}
@@ -95,7 +185,16 @@ jobs:
            ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.SIGNING_PASSWORD }}
            ORG_GRADLE_PROJECT_signingKey: ${{ secrets.SIGNING_KEY }}
            VERSION_OVERRIDE: ${{ inputs.version }}
+           TARGET_ENV: ${{ inputs.environment || ((github.ref_name == 'main' || github.ref_type == 'tag') && 'maven-central' || 'maven-snapshots') }}
          run: |
+           if [ "$TARGET_ENV" = "maven-snapshots" ]; then
+             # snapshot credentials must never stage a release version
+             [ -n "$VERSION_OVERRIDE" ] || VERSION_OVERRIDE="$(grep '^newrelic\.agent\.version' gradle.properties | sed 's/.*=[[:space:]]*\([0-9][0-9.]*\).*/\1/')-SNAPSHOT"
+             case "$VERSION_OVERRIDE" in
+               *-SNAPSHOT) ;;
+               *) echo "::error::maven-snapshots only publishes -SNAPSHOT versions (got '$VERSION_OVERRIDE')"; exit 1 ;;
+             esac
+           fi
            if [ -n "$VERSION_OVERRIDE" ]; then
              ./gradlew clean publishToSonatype closeSonatypeStagingRepository \
                --max-workers 1 -PmonoEnabled=true "-Pnewrelic.agent.version=$VERSION_OVERRIDE"
