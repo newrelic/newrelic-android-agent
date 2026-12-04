@@ -67,6 +67,7 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.robolectric.RobolectricTestRunner;
 
@@ -257,6 +258,33 @@ public class NewRelicTest {
         String defaultHost = agentConfiguration.getCollectorHost();
         nrInstance.usingCollectorAddress("");
         Assert.assertEquals("Should not change collector host for empty address", defaultHost, agentConfiguration.getCollectorHost());
+    }
+
+    @Test
+    public void testUsingCollectorAddressWithUrlFormDefaultHost() {
+        final String customMetric = MetricNames.SUPPORTABILITY_API
+                .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom")
+                .replace("<framework>/<frameworkVersion>/", "");
+        // URL with scheme + path — toHost must extract the hostname before classifying
+        nrInstance.usingCollectorAddress("https://mobile-collector.newrelic.com/mobile");
+        Assert.assertFalse("Should not emit /Custom SM for URL-form default host with path", StatsEngine.notice().getStatsMap().containsKey(customMetric));
+    }
+
+    @Test
+    public void testUsingCollectorAddressDoesNotLogCredentials() {
+        AgentLog mockLog = Mockito.mock(AgentLog.class);
+        AgentLogManager.setAgentLog(mockLog);
+        try {
+            nrInstance.usingCollectorAddress("https://secretUser:secretPass@my-collector.example.com");
+            ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+            Mockito.verify(mockLog).warn(captor.capture());
+            String msg = captor.getValue();
+            Assert.assertFalse("Warning must not expose username", msg.contains("secretUser"));
+            Assert.assertFalse("Warning must not expose password", msg.contains("secretPass"));
+            Assert.assertTrue("Warning should identify the hostname", msg.contains("my-collector.example.com"));
+        } finally {
+            AgentLogManager.setAgentLog(new ConsoleAgentLog());
+        }
     }
 
     @Test
