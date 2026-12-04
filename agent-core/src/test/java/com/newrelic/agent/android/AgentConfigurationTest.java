@@ -354,5 +354,7 @@ public class AgentConfigurationTest {
         Assert.assertTrue(AgentConfiguration.isCustomCollectorHost("my-collector.example.com"));
         Assert.assertFalse(AgentConfiguration.isCustomCollectorHost(null));
         Assert.assertFalse(AgentConfiguration.isCustomCollectorHost(""));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.NewRelic.COM"));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.EU01.NR-DATA.NET"));
     }
 }
