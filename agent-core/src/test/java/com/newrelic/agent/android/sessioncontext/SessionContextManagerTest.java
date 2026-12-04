@@ -4,6 +4,7 @@
  */
 package com.newrelic.agent.android.sessioncontext;
 
+import com.newrelic.agent.android.Agent;
 import com.newrelic.agent.android.AgentConfiguration;
 import com.newrelic.agent.android.harvest.DataToken;
 import com.newrelic.agent.android.harvest.Harvest;
@@ -79,6 +80,17 @@ public class SessionContextManagerTest {
         SessionManifest manifest = store.get(sessionId);
         Assert.assertNotNull(manifest);
         Assert.assertEquals(sessionId, manifest.getSessionId());
+    }
+
+    @Test
+    public void snapshotRecordsTheAppVersionAndAgentId() {
+        Harvest.getHarvestConfiguration().getDataToken().setAgentId(8765);
+
+        new SessionContextManager().snapshotCurrentSessionContext();
+
+        SessionManifest manifest = store.get(AgentConfiguration.getInstance().getSessionID());
+        Assert.assertEquals(Agent.getApplicationInformation().getAppVersion(), manifest.getAppVersion());
+        Assert.assertEquals(8765, manifest.getRealAgentId());
     }
 
     @Test
