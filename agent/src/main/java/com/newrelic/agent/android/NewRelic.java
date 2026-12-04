@@ -8,6 +8,7 @@ package com.newrelic.agent.android;
 
 import android.content.Context;
 import android.text.TextUtils;
+
 import com.newrelic.agent.android.agentdata.AgentDataController;
 import com.newrelic.agent.android.analytics.AnalyticsAttribute;
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
@@ -112,8 +113,10 @@ public final class NewRelic {
     }
 
     private static void warnIfCustomHost(String address, String apiName) {
-        if (AgentConfiguration.isCustomCollectorHost(address)) {
-            log.warn(apiName + ": non-default collector address configured: " + toHost(address));
+
+        String validAddress = toHost(address);
+        if (AgentConfiguration.isCustomCollectorHost(validAddress)) {
+            log.warn(apiName + ": non-default collector address configured: " + validAddress);
             StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                     .replace(MetricNames.TAG_NAME, apiName + "/Custom"));
         }
@@ -124,7 +127,7 @@ public final class NewRelic {
             URI validAddress = new URL(address).toURI();
             String hostname = validAddress.getHost();
             return hostname != null ? hostname : address;
-        } catch (MalformedURLException  | URISyntaxException  e) {
+        } catch (MalformedURLException  | URISyntaxException e) {
             return address;
         }
     }
