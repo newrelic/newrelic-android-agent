@@ -45,6 +45,8 @@ import com.newrelic.agent.android.util.OfflineStorage;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -89,7 +91,11 @@ public final class NewRelic {
     public NewRelic usingCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCollectorAddress"));
-
+        if (TextUtils.isEmpty(address)) {
+            log.warn("usingCollectorAddress was given an EMPTY value for the address");
+            return this;
+        }
+        warnIfCustomHost(address, "usingCollectorAddress");
         agentConfiguration.setCollectorHost(address);
         return this;
     }
@@ -97,9 +103,38 @@ public final class NewRelic {
     public NewRelic usingCrashCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress"));
-
+        if (TextUtils.isEmpty(address)) {
+            log.warn("usingCrashCollectorAddress was given an EMPTY value for the address");
+            return this;
+        }
+        warnIfCustomHost(address, "usingCrashCollectorAddress");
         agentConfiguration.setCrashCollectorHost(address);
         return this;
+    }
+
+    private static void warnIfCustomHost(String address, String apiName) {
+        String validAddress = toHost(address);
+        if (AgentConfiguration.isCustomCollectorHost(validAddress)) {
+            log.warn(apiName + ": non-default collector address configured: " + validAddress);
+            StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                    .replace(MetricNames.TAG_NAME, apiName + "/Custom"));
+        }
+    }
+
+    private static String toHost(String address) {
+        try {
+            URI uri = new URL(address).toURI();
+            String hostname = uri.getHost();
+            return hostname != null ? hostname : address;
+        } catch (MalformedURLException | URISyntaxException ignored) {
+            // Plain hostname, possibly with port — try parsing as URI authority
+            try {
+                String hostname = new URI("//" + address).getHost();
+                return hostname != null ? hostname : address;
+            } catch (URISyntaxException ignored2) {
+                return address;
+            }
+        }
     }
 
     /**

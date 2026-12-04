@@ -258,7 +258,7 @@ public class AgentConfigurationTest {
         AgentConfiguration instance1 = AgentConfiguration.getInstance();
         AgentConfiguration instance2 = AgentConfiguration.getInstance();
         AgentConfiguration instance3 = AgentConfiguration.getInstance();
-        
+
         Assert.assertSame(instance1, instance2);
         Assert.assertSame(instance2, instance3);
         Assert.assertSame(instance1, instance3);
@@ -276,9 +276,9 @@ public class AgentConfigurationTest {
     public void shouldHandleNullInputGracefullyWhenSetMobileSessionReplayConfigurationIsCalledWithNull() {
         AgentConfiguration config = new AgentConfiguration();
         SessionReplayConfiguration originalConfig = config.getSessionReplayConfiguration();
-        
+
         config.setSessionReplayConfiguration(null);
-        
+
         Assert.assertNull(config.getSessionReplayConfiguration());
         Assert.assertNotSame(originalConfig, config.getSessionReplayConfiguration());
     }
@@ -290,7 +290,7 @@ public class AgentConfigurationTest {
         String sessionId1 = config.getSessionID();
         Assert.assertNotNull(sessionId1);
         Assert.assertFalse(sessionId1.isEmpty());
-        
+
         // Subsequent calls should return the same session ID
         String sessionId2 = config.getSessionID();
         Assert.assertEquals(sessionId1, sessionId2);
@@ -301,12 +301,12 @@ public class AgentConfigurationTest {
         AgentConfiguration config = new AgentConfiguration();
         String sessionId1 = config.getSessionID();
         Assert.assertNotNull(sessionId1);
-        
+
         // provideSessionId() should generate a new session ID
         String sessionId2 = config.provideSessionId();
         Assert.assertNotNull(sessionId2);
         Assert.assertNotEquals(sessionId1, sessionId2);
-        
+
         // getSessionID() should now return the new session ID
         String sessionId3 = config.getSessionID();
         Assert.assertEquals(sessionId2, sessionId3);
@@ -342,5 +342,19 @@ public class AgentConfigurationTest {
 
         Assert.assertEquals(ApplicationFramework.Native, configuration.getApplicationFramework());
         Assert.assertFalse(configuration.isApplicationFrameworkExplicit());
+    }
+
+    @Test
+    public void testIsCustomCollectorHost() {
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.newrelic.com"));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-crash.newrelic.com"));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("gov-mobile-collector.newrelic.com"));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.eu01.nr-data.net"));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-crash.eu01.nr-data.net"));
+        Assert.assertTrue(AgentConfiguration.isCustomCollectorHost("my-collector.example.com"));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost(null));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost(""));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.NewRelic.COM"));
+        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.EU01.NR-DATA.NET"));
     }
 }
