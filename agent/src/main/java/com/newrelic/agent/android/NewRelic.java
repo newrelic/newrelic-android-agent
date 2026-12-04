@@ -113,7 +113,6 @@ public final class NewRelic {
     }
 
     private static void warnIfCustomHost(String address, String apiName) {
-
         String validAddress = toHost(address);
         if (AgentConfiguration.isCustomCollectorHost(validAddress)) {
             log.warn(apiName + ": non-default collector address configured: " + validAddress);
@@ -124,11 +123,17 @@ public final class NewRelic {
 
     private static String toHost(String address) {
         try {
-            URI validAddress = new URL(address).toURI();
-            String hostname = validAddress.getHost();
+            URI uri = new URL(address).toURI();
+            String hostname = uri.getHost();
             return hostname != null ? hostname : address;
-        } catch (MalformedURLException  | URISyntaxException e) {
-            return address;
+        } catch (MalformedURLException | URISyntaxException ignored) {
+            // Plain hostname, possibly with port — try parsing as URI authority
+            try {
+                String hostname = new URI("//" + address).getHost();
+                return hostname != null ? hostname : address;
+            } catch (URISyntaxException ignored2) {
+                return address;
+            }
         }
     }
 

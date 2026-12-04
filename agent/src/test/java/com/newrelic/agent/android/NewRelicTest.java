@@ -271,6 +271,15 @@ public class NewRelicTest {
     }
 
     @Test
+    public void testUsingCollectorAddressWithPortQualifiedDefaultHost() {
+        final String customMetric = MetricNames.SUPPORTABILITY_API
+                .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom")
+                .replace("<framework>/<frameworkVersion>/", "");
+        nrInstance.usingCollectorAddress("mobile-collector.newrelic.com:443");
+        Assert.assertFalse("Should not emit /Custom SM for port-qualified default host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
+    }
+
+    @Test
     public void testUsingCollectorAddressDoesNotLogCredentials() {
         AgentLog mockLog = Mockito.mock(AgentLog.class);
         AgentLogManager.setAgentLog(mockLog);
