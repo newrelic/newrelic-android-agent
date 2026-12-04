@@ -122,6 +122,8 @@ public class AnalyticsValidatorTests {
         Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE));
         Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE_REQUEST));
         Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE_REQUEST_ERROR));
+        Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW));
+        Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW_TIMING));
         Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE_BREADCRUMB));
         Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE_CRASH));
         Assert.assertTrue(validator.isReservedEventType(AnalyticsEvent.EVENT_TYPE_MOBILE_USER_ACTION));
