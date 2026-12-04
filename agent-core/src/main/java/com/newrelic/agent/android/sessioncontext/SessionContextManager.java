@@ -4,6 +4,7 @@
  */
 package com.newrelic.agent.android.sessioncontext;
 
+import com.newrelic.agent.android.Agent;
 import com.newrelic.agent.android.AgentConfiguration;
 import com.newrelic.agent.android.analytics.AnalyticsAttribute;
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
@@ -72,11 +73,14 @@ public class SessionContextManager implements HarvestLifecycleAware {
             }
 
             SessionManifest manifest = new SessionManifest(
+                    SessionManifest.CURRENT_SCHEMA_VERSION,
                     AgentConfiguration.getInstance().getSessionID(),
                     Harvest.getHarvestConfiguration().getDataToken().getAgentId(),
                     sessionStartMs,
                     System.currentTimeMillis(),
-                    sessionAttributes);
+                    sessionAttributes,
+                    null, null, null,
+                    Agent.getApplicationInformation().getAppVersion());
             store.upsert(manifest);
         } catch (Exception e) {
             log.error("SessionContextManager: failed to snapshot session context: " + e);

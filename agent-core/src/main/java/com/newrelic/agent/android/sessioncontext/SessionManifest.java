@@ -38,6 +38,7 @@ public class SessionManifest {
     static final String KEY_REACHED_FULL_MODE = "reachedFullMode";
     static final String KEY_IS_FIRST_CHUNK = "isFirstChunk";
     static final String KEY_EXIT_REASON = "exitReason";
+    static final String KEY_APP_VERSION = "appVersion";
 
     private final int schemaVersion;
     private final String sessionId;
@@ -49,6 +50,10 @@ public class SessionManifest {
     private final Boolean reachedFullMode;
     private final Boolean isFirstChunk;
     private final Integer exitReason;
+    // The app version the session ran under. Never sent: NRDB takes the version from the data
+    // token, so this only lets a later launch recognise events from another app version.
+    // null = written by an agent that did not record it.
+    private final String appVersion;
 
     public SessionManifest(String sessionId, int realAgentId, long sessionStartMs,
                            long lastUpdateMs, Set<AnalyticsAttribute> attributes) {
@@ -65,6 +70,14 @@ public class SessionManifest {
     public SessionManifest(int schemaVersion, String sessionId, int realAgentId, long sessionStartMs,
                            long lastUpdateMs, Set<AnalyticsAttribute> attributes,
                            Boolean reachedFullMode, Boolean isFirstChunk, Integer exitReason) {
+        this(schemaVersion, sessionId, realAgentId, sessionStartMs, lastUpdateMs, attributes,
+                reachedFullMode, isFirstChunk, exitReason, null);
+    }
+
+    public SessionManifest(int schemaVersion, String sessionId, int realAgentId, long sessionStartMs,
+                           long lastUpdateMs, Set<AnalyticsAttribute> attributes,
+                           Boolean reachedFullMode, Boolean isFirstChunk, Integer exitReason,
+                           String appVersion) {
         this.schemaVersion = schemaVersion;
         this.sessionId = sessionId == null ? "" : sessionId;
         this.realAgentId = realAgentId;
@@ -74,6 +87,7 @@ public class SessionManifest {
         this.reachedFullMode = reachedFullMode;
         this.isFirstChunk = isFirstChunk;
         this.exitReason = exitReason;
+        this.appVersion = appVersion;
     }
 
     public int getSchemaVersion() {
@@ -112,6 +126,11 @@ public class SessionManifest {
         return exitReason;
     }
 
+    /** @return the app version the session ran under, or {@code null} if it was not recorded. */
+    public String getAppVersion() {
+        return appVersion;
+    }
+
     public boolean isValid() {
         return sessionId != null && !sessionId.isEmpty();
     }
@@ -143,6 +162,9 @@ public class SessionManifest {
         if (exitReason != null) {
             root.addProperty(KEY_EXIT_REASON, exitReason);
         }
+        if (appVersion != null) {
+            root.addProperty(KEY_APP_VERSION, appVersion);
+        }
         return root;
     }
 
@@ -166,7 +188,8 @@ public class SessionManifest {
         Boolean reachedFullMode = root.has(KEY_REACHED_FULL_MODE) ? root.get(KEY_REACHED_FULL_MODE).getAsBoolean() : null;
         Boolean isFirstChunk = root.has(KEY_IS_FIRST_CHUNK) ? root.get(KEY_IS_FIRST_CHUNK).getAsBoolean() : null;
         Integer exitReason = root.has(KEY_EXIT_REASON) ? root.get(KEY_EXIT_REASON).getAsInt() : null;
+        String appVersion = root.has(KEY_APP_VERSION) ? root.get(KEY_APP_VERSION).getAsString() : null;
         return new SessionManifest(schemaVersion, sessionId, realAgentId, sessionStartMs, lastUpdateMs,
-                attributes, reachedFullMode, isFirstChunk, exitReason);
+                attributes, reachedFullMode, isFirstChunk, exitReason, appVersion);
     }
 }
