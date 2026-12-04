@@ -149,7 +149,8 @@ public class AgentConfiguration implements HarvestConfigurable {
         if (address == null || address.isEmpty()) {
             return false;
         }
-        return !address.endsWith(".newrelic.com") && !address.endsWith(".nr-data.net");
+        String lower = address.toLowerCase(java.util.Locale.ROOT);
+        return !lower.endsWith(".newrelic.com") && !lower.endsWith(".nr-data.net");
     }
 
     public boolean useSsl() {
