@@ -89,13 +89,13 @@ public class AnalyticsAttribute {
     public static final String MOBILE_VIEW_CLASS_ATTRIBUTE = "viewClass";
     public static final String MOBILE_VIEW_INSTANCE_ID_ATTRIBUTE = "viewInstanceId";
     public static final String MOBILE_VIEW_UI_FRAMEWORK_ATTRIBUTE = "uiFramework";
-    public static final String MOBILE_VIEW_LOAD_TIME_ATTRIBUTE = "loadTime";
+    public static final String MOBILE_VIEW_LOAD_TIME_MS_ATTRIBUTE = "loadTimeMs";
     public static final String MOBILE_VIEW_LOAD_TIME_UNAVAILABLE_REASON_ATTRIBUTE = "loadTimeUnavailableReason";
-    public static final String MOBILE_VIEW_TIME_VISIBLE_ATTRIBUTE = "timeVisible";
+    public static final String MOBILE_VIEW_TIME_VISIBLE_MS_ATTRIBUTE = "timeVisibleMs";
     public static final String MOBILE_VIEW_PREVIOUS_VIEW_ATTRIBUTE = "previousView";
     public static final String MOBILE_VIEW_PREVIOUS_VIEW_INSTANCE_ID_ATTRIBUTE = "previousViewInstanceId";
     public static final String MOBILE_VIEW_TIMING_NAME_ATTRIBUTE = "timingName";
-    public static final String MOBILE_VIEW_TIMING_VALUE_ATTRIBUTE = "timingValue";
+    public static final String MOBILE_VIEW_TIMING_DURATION_MS_ATTRIBUTE = "durationMs";
 
     // NativeReporting
     public static final String NATIVE_ROOTED_DEVICE_ATTRIBUTE = "rootedDevice";

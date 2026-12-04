@@ -82,8 +82,8 @@ public class MobileViewEventTests {
         Map<String, Object> attrs = new HashMap<>();
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_NAME_ATTRIBUTE, "Home");
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_INSTANCE_ID_ATTRIBUTE, "id-1");
-        attrs.put(AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_ATTRIBUTE, 538.18);
-        attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIME_VISIBLE_ATTRIBUTE, 12747.19);
+        attrs.put(AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_MS_ATTRIBUTE, 538.18);
+        attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIME_VISIBLE_MS_ATTRIBUTE, 12747.19);
 
         Assert.assertTrue(controller.recordMobileViewEvent(attrs));
 
@@ -92,7 +92,7 @@ public class MobileViewEventTests {
         Assert.assertEquals(AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW, event.getEventType());
         Assert.assertEquals("MobileView", getAttributeByName(set, AnalyticsAttribute.EVENT_TYPE_ATTRIBUTE).getStringValue());
         Assert.assertEquals("Home", getAttributeByName(set, AnalyticsAttribute.MOBILE_VIEW_NAME_ATTRIBUTE).getStringValue());
-        Assert.assertEquals(538.18, getAttributeByName(set, AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_ATTRIBUTE).getDoubleValue(), 0.001);
+        Assert.assertEquals(538.18, getAttributeByName(set, AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_MS_ATTRIBUTE).getDoubleValue(), 0.001);
         Assert.assertNull("No event name: the event type is the name", getAttributeByName(set, AnalyticsAttribute.EVENT_NAME_ATTRIBUTE));
     }
 
@@ -100,7 +100,7 @@ public class MobileViewEventTests {
     public void recordMobileViewTimingEvent() {
         Map<String, Object> attrs = new HashMap<>();
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIMING_NAME_ATTRIBUTE, "timeToInitialDisplay");
-        attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIMING_VALUE_ATTRIBUTE, 538.18);
+        attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIMING_DURATION_MS_ATTRIBUTE, 538.18);
 
         Assert.assertTrue(controller.recordMobileViewTimingEvent(attrs));
 
