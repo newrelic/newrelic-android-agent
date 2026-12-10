@@ -100,36 +100,139 @@ public class AnalyticsControllerImplTests {
 
     }
 
-    @Test
-    public void reattributesRecoveredEventToOriginSession() {
+    private static final int CURRENT_AGENT_ID = 2002;
+
+    /** Initialize the controller with a session context store, and make agentId {@link #CURRENT_AGENT_ID} the current one. */
+    private InMemorySessionContextStore storeWithCurrentAgentId() {
+        controller.initialize(config, new StubAgentImpl());
+        Harvest.getHarvestConfiguration().getDataToken().setAgentId(CURRENT_AGENT_ID);
         InMemorySessionContextStore store = new InMemorySessionContextStore();
         AgentConfiguration.getInstance().setSessionContextStore(store);
+        return store;
+    }
+
+    @Test
+    public void reattributesRecoveredEventToOriginSession() {
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
         String current = AgentConfiguration.getInstance().getSessionID();
 
         Set<AnalyticsAttribute> originAttrs = new HashSet<AnalyticsAttribute>();
         originAttrs.add(new AnalyticsAttribute("userId", "u1"));
-        store.upsert(new SessionManifest("S_OLD", 7, 0L, 0L, originAttrs));
+        store.upsert(manifest("S_OLD", currentAppVersion(), CURRENT_AGENT_ID, originAttrs));
 
         AnalyticsEvent recovered = stampedEvent("recovered", "S_OLD");
         AnalyticsEvent live = stampedEvent("live", current);
 
-        controller.reattributeRecoveredEvents(Arrays.asList(recovered, live));
+        List<AnalyticsEvent> stale = controller.reattributeRecoveredEvents(Arrays.asList(recovered, live));
 
         // Recovered event picks up its origin session's attributes, keyed to the dead session.
         Assert.assertEquals("u1", attrValue(recovered, "userId"));
         Assert.assertEquals("S_OLD", attrValue(recovered, AnalyticsAttribute.SESSION_ID_ATTRIBUTE));
         // Live (current-session) event is left for the harvest's current-session block.
         Assert.assertNull(attrValue(live, "userId"));
+        Assert.assertTrue("Same app version and agentId: sent", stale.isEmpty());
     }
 
     @Test
-    public void manifestMissingKeepsOriginSessionId() {
-        AgentConfiguration.getInstance().setSessionContextStore(new InMemorySessionContextStore());
+    public void dropsRecoveredEventFromOtherAppVersion() {
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
+        store.upsert(manifest("S_OLD", "0.0.1-old", CURRENT_AGENT_ID, new HashSet<AnalyticsAttribute>()));
+        AnalyticsEvent recovered = stampedEvent("recovered", "S_OLD");
+
+        List<AnalyticsEvent> stale = controller.reattributeRecoveredEvents(Arrays.asList(recovered));
+
+        Assert.assertEquals(Arrays.asList(recovered), stale);
+        Assert.assertNull("A dropped event is not re-attributed", attrValue(recovered, "userId"));
+    }
+
+    @Test
+    public void dropsRecoveredEventFromOtherAgentId() {
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
+        store.upsert(manifest("S_OLD", currentAppVersion(), CURRENT_AGENT_ID + 1, new HashSet<AnalyticsAttribute>()));
+        AnalyticsEvent recovered = stampedEvent("recovered", "S_OLD");
+
+        Assert.assertEquals(Arrays.asList(recovered),
+                controller.reattributeRecoveredEvents(Arrays.asList(recovered)));
+    }
+
+    @Test
+    public void dropsRecoveredEventWhenOnlyTheAgentIdMatches() {
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
+        store.upsert(manifest("S_OLD", "0.0.1-old", CURRENT_AGENT_ID, new HashSet<AnalyticsAttribute>()));
+        AnalyticsEvent recovered = stampedEvent("recovered", "S_OLD");
+
+        Assert.assertEquals("Both must match", Arrays.asList(recovered),
+                controller.reattributeRecoveredEvents(Arrays.asList(recovered)));
+    }
+
+    @Test
+    public void dropsRecoveredEventWhenManifestRecordedNoAppVersion() {
+        // Manifest written by an older agent: the version can't be shown to match.
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
+        store.upsert(manifest("S_OLD", null, CURRENT_AGENT_ID, new HashSet<AnalyticsAttribute>()));
+        AnalyticsEvent recovered = stampedEvent("recovered", "S_OLD");
+
+        Assert.assertEquals(Arrays.asList(recovered),
+                controller.reattributeRecoveredEvents(Arrays.asList(recovered)));
+    }
+
+    @Test
+    public void dropsRecoveredEventWhenManifestRecordedNoAgentId() {
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
+        store.upsert(manifest("S_OLD", currentAppVersion(), 0, new HashSet<AnalyticsAttribute>()));
+        AnalyticsEvent recovered = stampedEvent("recovered", "S_OLD");
+
+        Assert.assertEquals(Arrays.asList(recovered),
+                controller.reattributeRecoveredEvents(Arrays.asList(recovered)));
+    }
+
+    @Test
+    public void dropsRecoveredEventWithoutManifest() {
+        storeWithCurrentAgentId();
         AnalyticsEvent recovered = stampedEvent("recovered", "S_GONE");
 
-        controller.reattributeRecoveredEvents(Arrays.asList(recovered));
+        Assert.assertEquals("Without a manifest neither value is known", Arrays.asList(recovered),
+                controller.reattributeRecoveredEvents(Arrays.asList(recovered)));
+    }
 
-        Assert.assertEquals("S_GONE", attrValue(recovered, AnalyticsAttribute.SESSION_ID_ATTRIBUTE));
+    @Test
+    public void neverDropsLiveEvents() {
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
+        String current = AgentConfiguration.getInstance().getSessionID();
+        store.upsert(manifest(current, "0.0.1-old", CURRENT_AGENT_ID + 1, new HashSet<AnalyticsAttribute>()));
+
+        Assert.assertTrue(controller.reattributeRecoveredEvents(Arrays.asList(stampedEvent("live", current))).isEmpty());
+    }
+
+    @Test
+    public void onHarvestDropsStaleEventsAndSendsTheRest() {
+        FeatureFlag.enableFeature(FeatureFlag.AnalyticsEvents);
+        Harvest.initialize(config);
+        HarvestData data = Harvest.getInstance().getHarvestData();
+        InMemorySessionContextStore store = storeWithCurrentAgentId();
+        store.upsert(manifest("S_SAME", currentAppVersion(), CURRENT_AGENT_ID, new HashSet<AnalyticsAttribute>()));
+        store.upsert(manifest("S_OLD", "0.0.1-old", CURRENT_AGENT_ID + 1, new HashSet<AnalyticsAttribute>()));
+        AnalyticsEvent same = stampedEvent("same", "S_SAME");
+        AnalyticsEvent stale = stampedEvent("stale", "S_OLD");
+        AnalyticsEvent noManifest = stampedEvent("noManifest", "S_GONE");
+        controller.getEventManager().addEvent(same);
+        controller.getEventManager().addEvent(stale);
+        controller.getEventManager().addEvent(noManifest);
+        controller.getEventManager().setTransmitRequired();
+
+        controller.onHarvest();
+
+        Assert.assertEquals(Arrays.asList(same), new ArrayList<AnalyticsEvent>(data.getAnalyticsEvents()));
+        Assert.assertEquals("Dropped events leave the buffer", 0, controller.getEventManager().getQueuedEvents().size());
+    }
+
+    private static String currentAppVersion() {
+        return Agent.getApplicationInformation().getAppVersion();
+    }
+
+    private static SessionManifest manifest(String sessionId, String appVersion, int agentId, Set<AnalyticsAttribute> attrs) {
+        return new SessionManifest(SessionManifest.CURRENT_SCHEMA_VERSION, sessionId, agentId, 0L, 0L, attrs,
+                null, null, null, appVersion);
     }
 
     private static AnalyticsEvent stampedEvent(String name, String sessionId) {

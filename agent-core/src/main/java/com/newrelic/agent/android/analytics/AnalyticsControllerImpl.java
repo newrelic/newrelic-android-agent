@@ -14,10 +14,13 @@ import com.newrelic.agent.android.metric.MetricNames;
 import com.newrelic.agent.android.sessioncontext.SessionContextStore;
 import com.newrelic.agent.android.sessioncontext.SessionManifest;
 import com.newrelic.agent.android.stats.StatsEngine;
+import com.newrelic.agent.android.harvest.ApplicationInformation;
+import com.newrelic.agent.android.harvest.DataToken;
 import com.newrelic.agent.android.harvest.DeviceInformation;
 import com.newrelic.agent.android.harvest.EnvironmentInformation;
 import com.newrelic.agent.android.harvest.Harvest;
 import com.newrelic.agent.android.harvest.HarvestAdapter;
+import com.newrelic.agent.android.harvest.HarvestConfiguration;
 import com.newrelic.agent.android.harvest.HarvestData;
 import com.newrelic.agent.android.harvest.HttpTransaction;
 import com.newrelic.agent.android.logging.AgentLog;
@@ -26,6 +29,7 @@ import com.newrelic.agent.android.tracing.ActivityTrace;
 import com.newrelic.agent.android.tracing.TraceLifecycleAware;
 import com.newrelic.agent.android.tracing.TraceMachine;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -1036,11 +1040,19 @@ public class AnalyticsControllerImpl extends HarvestAdapter implements Analytics
                     // hand-off current event set atomically
                     Collection<AnalyticsEvent> pendingEvents = eventManager.getQueuedEventsSnapshot();
                     if (pendingEvents.size() > 0) {
-                        reattributeRecoveredEvents(pendingEvents);
+                        // Events recorded under another app version or data token can't be labelled
+                        // correctly (the collector takes appVersion from the data token), so drop them.
+                        // Every event leaving the buffer, sent or dropped, is deleted from the store.
+                        final List<AnalyticsEvent> handedOff = new ArrayList<AnalyticsEvent>(pendingEvents);
+                        final List<AnalyticsEvent> staleEvents = reattributeRecoveredEvents(pendingEvents);
+                        if (!staleEvents.isEmpty()) {
+                            // a set keeps the removal linear when most recovered events are stale
+                            pendingEvents.removeAll(new HashSet<AnalyticsEvent>(staleEvents));
+                        }
                         harvestData.getAnalyticsEvents().addAll(pendingEvents);
                         log.debug("EventManager: [" + pendingEvents.size() + "] events moved from buffer to HarvestData");
 
-                        removePersistedEvents(pendingEvents);
+                        removePersistedEvents(handedOff);
                     }
 
                     // event buffer _should_ be empty, but...
@@ -1075,25 +1087,72 @@ public class AnalyticsControllerImpl extends HarvestAdapter implements Analytics
      * current session, overlay that session's attribute set from the {@link SessionContextStore}
      * so the event is emitted under the session that actually produced it rather than the current
      * one. Live (current-session) events are left untouched and use the harvest attribute block.
+     *
+     * <p>The collector labels {@code appVersion} from the data token of the harvest, not from any
+     * attribute (NR-644887), so an event can only be sent if its origin session ran the same app
+     * version <b>and</b> was harvested under the same agentId as the running app. Any other event
+     * is not re-attributed but returned, so the caller can drop it: a different version or
+     * agentId, but also an origin whose version or agentId is unknown (no manifest, or a manifest
+     * written by an agent that did not record the version).
+     *
+     * @return the events that must not be sent; the input is not modified
      */
-    void reattributeRecoveredEvents(Collection<AnalyticsEvent> events) {
+    List<AnalyticsEvent> reattributeRecoveredEvents(Collection<AnalyticsEvent> events) {
         final String currentSessionId = AgentConfiguration.getInstance().getSessionID();
         final SessionContextStore ctxStore = AgentConfiguration.getInstance().getSessionContextStore();
+        final List<AnalyticsEvent> staleEvents = new ArrayList<AnalyticsEvent>();
+        final String currentAppVersion = currentAppVersion();
+        final int currentAgentId = currentAgentId();
         for (AnalyticsEvent event : events) {
             final String origin = sessionIdOf(event);
             if (origin == null || origin.equals(currentSessionId)) {
                 continue; // live event — the current-session harvest block is correct
             }
             final SessionManifest manifest = (ctxStore != null) ? ctxStore.get(origin) : null;
-            if (manifest != null) {
+            if (manifest == null) {
+                // No manifest (e.g. the session died before its first harvest): the app version
+                // and agentId it ran under are unknown, so it can't be shown to match.
+                StatsEngine.get().inc(MetricNames.SUPPORTABILITY_EVENT_PERSISTENCE_MANIFEST_MISSING);
+                staleEvents.add(event);
+            } else if (!isSameAppVersionAndAgentId(manifest, currentAppVersion, currentAgentId)) {
+                staleEvents.add(event);
+            } else {
                 event.putAttributesUnchecked(manifest.getAttributes());
                 StatsEngine.get().inc(MetricNames.SUPPORTABILITY_EVENT_PERSISTENCE_REATTRIBUTED);
-            } else {
-                // No manifest (e.g. the session died before its first harvest). Keep the origin
-                // sessionId so correlation is at least right; other attrs fall to the current block.
-                StatsEngine.get().inc(MetricNames.SUPPORTABILITY_EVENT_PERSISTENCE_MANIFEST_MISSING);
             }
         }
+        if (!staleEvents.isEmpty()) {
+            StatsEngine.get().inc(MetricNames.SUPPORTABILITY_EVENT_PERSISTENCE_DROPPED_APP_UPDATE, staleEvents.size());
+            log.warn("EventManager: dropped [" + staleEvents.size() + "] persisted events recorded under another app version or agentId");
+        }
+        return staleEvents;
+    }
+
+    /**
+     * @return true only if the manifest recorded both an app version and an agentId, and both equal
+     * the running app's. A value the manifest did not record, or that the running app does not
+     * (yet) have, does not match.
+     */
+    private static boolean isSameAppVersionAndAgentId(SessionManifest manifest, String currentAppVersion, int currentAgentId) {
+        final String originVersion = manifest.getAppVersion();
+        final int originAgentId = manifest.getRealAgentId();
+        return originVersion != null
+                && originVersion.equals(currentAppVersion)
+                && originAgentId > 0
+                && originAgentId == currentAgentId;
+    }
+
+    /** @return the running app's version, or {@code null} if application information is unavailable. */
+    private static String currentAppVersion() {
+        final ApplicationInformation applicationInformation = Agent.getApplicationInformation();
+        return (applicationInformation == null) ? null : applicationInformation.getAppVersion();
+    }
+
+    /** @return the agentId of the current data token, or 0 if there is none. */
+    private static int currentAgentId() {
+        final HarvestConfiguration configuration = Harvest.getHarvestConfiguration();
+        final DataToken dataToken = (configuration == null) ? null : configuration.getDataToken();
+        return (dataToken == null) ? 0 : dataToken.getAgentId();
     }
 
     /** @return the value of the event's {@code sessionId} attribute, or {@code null} if absent. */
