@@ -13,15 +13,14 @@ on:
       - "android-agent-next.mdx"
 
 permissions:
-  contents: write # the generate dry run calls POST /releases/generate-notes
-  pull-requests: read
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Script tests
@@ -39,10 +38,13 @@ jobs:
   dry-run:
     # A fork PR's token is read-only, and generate-notes needs contents: write.
     if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write # the generate dry run calls POST /releases/generate-notes
+      pull-requests: read # gh pr list, to find an unreleased PR
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
