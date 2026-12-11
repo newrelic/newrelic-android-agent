@@ -157,7 +157,7 @@ public class MainActivity extends AppCompatActivity
                         Log.e(TAG, "GET request did not work.");
                     }
                 } catch (Exception e) {
-                    throw new RuntimeException(e);
+                    Log.e(TAG, "GET request failed.", e);
                 }
             }).start();
 

@@ -28,6 +28,7 @@ import com.newrelic.agent.android.sessionReplay.SessionReplayStore;
 import com.newrelic.agent.android.stats.StatsEngine;
 import com.newrelic.agent.android.util.Constants;
 
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
@@ -143,6 +144,14 @@ public class AgentConfiguration implements HarvestConfigurable {
 
     public void setCrashCollectorHost(String crashCollectorHost) {
         this.crashCollectorHost = crashCollectorHost;
+    }
+
+    static boolean isCustomCollectorHost(String address) {
+        if (address == null || address.isEmpty()) {
+            return false;
+        }
+        String lower = address.toLowerCase(Locale.ROOT);
+        return !lower.endsWith(".newrelic.com") && !lower.endsWith(".nr-data.net");
     }
 
     public boolean useSsl() {
