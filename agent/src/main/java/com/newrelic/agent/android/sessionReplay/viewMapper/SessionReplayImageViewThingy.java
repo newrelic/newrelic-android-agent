@@ -20,9 +20,9 @@ import android.widget.ImageView;
 import androidx.annotation.WorkerThread;
 
 import com.newrelic.agent.android.AgentConfiguration;
-import com.newrelic.agent.android.R;
 
 import com.newrelic.agent.android.sessionReplay.internal.ImageCompressionUtils;
+import com.newrelic.agent.android.sessionReplay.internal.ViewPrivacyUtils;
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration;
 import com.newrelic.agent.android.sessionReplay.SessionReplayLocalConfiguration;
 import com.newrelic.agent.android.sessionReplay.models.Attributes;
@@ -434,30 +434,22 @@ public class SessionReplayImageViewThingy implements SessionReplayViewThingyInte
         boolean hasUnMask = false;
 
         if (Objects.equals(sessionReplayConfiguration.getMode(), "custom")) {
-             hasUnMask = hasUnmaskingTag(view) || isUnmaskedByClass(view);
+            hasUnMask = hasUnmaskingTag(view) || isUnmaskedByClass(view);
         }
 
-        return (sessionReplayConfiguration.isMaskAllImages() && !hasUnMask) ||
-               (!sessionReplayConfiguration.isMaskAllImages() && hasMask);
+        // Rule 3: any mask override wins over an unmask override on the same view.
+        return ViewPrivacyUtils.shouldMask(sessionReplayConfiguration.isMaskAllImages(), hasMask, hasUnMask);
     }
 
     private boolean hasMaskingTag(ImageView view) {
-        Object viewTag = view.getTag();
-        Object privacyTag = view.getTag(R.id.newrelic_privacy);
-
-        return "nr-mask".equals(viewTag) ||
-               "nr-mask".equals(privacyTag) ||
+        return ViewPrivacyUtils.isMasked(view) ||
                (view.getTag() != null &&
                 (sessionReplayConfiguration.shouldMaskViewTag(view.getTag().toString()) ||
                  sessionReplayLocalConfiguration.shouldMaskViewTag(view.getTag().toString())));
     }
 
     private boolean hasUnmaskingTag(ImageView view) {
-        Object viewTag = view.getTag();
-        Object privacyTag = view.getTag(R.id.newrelic_privacy);
-
-        return "nr-unmask".equals(viewTag) ||
-               "nr-unmask".equals(privacyTag) ||
+        return ViewPrivacyUtils.isUnmasked(view) ||
                (view.getTag() != null &&
                 (sessionReplayConfiguration.shouldUnmaskViewTag(view.getTag().toString()) ||
                  sessionReplayLocalConfiguration.shouldUnmaskViewTag(view.getTag().toString())));
