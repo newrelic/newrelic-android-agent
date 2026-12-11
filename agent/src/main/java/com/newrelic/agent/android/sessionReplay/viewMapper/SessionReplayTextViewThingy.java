@@ -2,6 +2,7 @@ package com.newrelic.agent.android.sessionReplay.viewMapper;
 
 import android.annotation.SuppressLint;
 import android.graphics.Typeface;
+import android.text.InputType;
 import android.widget.TextView;
 
 import com.newrelic.agent.android.AgentConfiguration;
@@ -52,46 +53,21 @@ public class SessionReplayTextViewThingy implements SessionReplayViewThingyInter
         // Get the raw text from the TextView
         String rawText = view.getText() != null ? view.getText().toString() : "";
 
-        // Determine if text should be masked based on configuration
-        boolean shouldMaskText;
+        // Passwords are always masked, regardless of configuration, tags or rules (NR-650487).
+        boolean isPassword = isPasswordInputType(view.getInputType());
 
-        // Check if input type is for password - always mask password fields
-        // Note: InputType uses bit fields structured as: [flags][variation][class]
-        // - Bits 0-3: TYPE_CLASS (text=1, number=2, phone=3, datetime=4)
-        // - Bits 4-11: TYPE_VARIATION (password=0x80, email=0x20, etc.)
-        // - Bits 12+: TYPE_FLAGS (caps, multiline, etc.)
-        int inputType = view.getInputType();
+        // For non-password fields, check if it's actually an editable input field
+        // Use instanceof EditText to determine if it's user input vs static text
+        boolean isEditableInput = view instanceof android.widget.EditText;
+        boolean shouldMaskText = isEditableInput
+            ? (sessionReplayConfiguration.isMaskUserInputText())
+            : (sessionReplayConfiguration.isMaskApplicationText());
 
-        // Extract the variation bits (bits 4-11) by masking with 0xFF0 (0b111111110000)
-        // This isolates just the variation field, ignoring class and flags
-        int TYPE_MASK_CLASS = 0x0000000f;  // Mask for class (bits 0-3)
-        int TYPE_MASK_VARIATION = 0x00000ff0;  // Mask for variation (bits 4-11)
-
-        int variation = inputType & TYPE_MASK_VARIATION;
-
-        // Check for password variations - CRITICAL: Always mask passwords
-        // We compare ONLY the variation bits (bits 4-11), not the full inputType
-        // Password variation values: 0x80=password, 0x90=visible_password, 0xe0=web_password, 0x10=number_password
-        boolean isPassword =
-            variation == 0x80 ||  // TYPE_TEXT_VARIATION_PASSWORD
-            variation == 0x90 ||  // TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            variation == 0xe0 ||  // TYPE_TEXT_VARIATION_WEB_PASSWORD
-            variation == 0x10;    // TYPE_NUMBER_VARIATION_PASSWORD
-
-        if (isPassword) {
-            // Always mask passwords regardless of configuration
-            shouldMaskText = true;
-        } else {
-            // For non-password fields, check if it's actually an editable input field
-            // Use instanceof EditText to determine if it's user input vs static text
-            boolean isEditableInput = view instanceof android.widget.EditText;
-            shouldMaskText = isEditableInput
-                ? (sessionReplayConfiguration.isMaskUserInputText())
-                : (sessionReplayConfiguration.isMaskApplicationText());
-        }
-
-        // Apply masking if needed
-        this.labelText = getMaskedTextIfNeeded(view, rawText, shouldMaskText);
+        // Apply masking if needed. A password is masked without consulting nr-unmask tags, unmask
+        // tag rules or unmask class rules (local or server-side), so no override can reveal it.
+        this.labelText = isPassword
+                ? maskAll(rawText)
+                : getMaskedTextIfNeeded(view, rawText, shouldMaskText);
 
         this.fontSize = view.getTextSize() / view.getContext().getResources().getDisplayMetrics().density;
         Typeface typeface = view.getTypeface();
@@ -459,15 +435,43 @@ public class SessionReplayTextViewThingy implements SessionReplayViewThingyInter
         // - If general masking is enabled AND no unmask tag AND not in unmask class list, OR
         // - If has explicit mask tag OR class is explicitly masked
         if ((shouldMask && !hasUnmaskTag) || (!shouldMask && hasMaskTag)) {
-            StringBuilder maskedText = new StringBuilder();
-            for (int i = 0; i < text.length(); i++) {
-                maskedText.append('*');
-            }
-            return maskedText.toString();
+            return maskAll(text);
         }
 
         // Return original text if no masking needed
         return text;
+    }
+
+    /**
+     * Whether the input type is one of the four password types: text password, visible password,
+     * web password, or number password.
+     *
+     * <p>The input class has to be checked together with the variation. Variation {@code 0x10} is
+     * {@code TYPE_NUMBER_VARIATION_PASSWORD} for numbers, but also {@code TYPE_TEXT_VARIATION_URI}
+     * for text and {@code TYPE_DATETIME_VARIATION_DATE} for dates, which are not passwords.
+     */
+    static boolean isPasswordInputType(int inputType) {
+        int inputClass = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+
+        if (inputClass == InputType.TYPE_CLASS_TEXT) {
+            return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        }
+        return inputClass == InputType.TYPE_CLASS_NUMBER
+                && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    }
+
+    /**
+     * Replaces every character of the text with an asterisk.
+     */
+    private static String maskAll(String text) {
+        StringBuilder maskedText = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            maskedText.append('*');
+        }
+        return maskedText.toString();
     }
 
     private boolean checkMaskUnMaskViewClass(Set<String> viewClasses, TextView view) {
