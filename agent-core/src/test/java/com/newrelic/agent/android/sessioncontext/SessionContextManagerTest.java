@@ -70,6 +70,7 @@ public class SessionContextManagerTest {
     @After
     public void tearDown() {
         AgentConfiguration.getInstance().setSessionContextStore(null);
+        Harvest.getHarvestConfiguration().setData_token(new DataToken(1, 2).asIntArray());
     }
 
     @Test
@@ -84,7 +85,8 @@ public class SessionContextManagerTest {
 
     @Test
     public void snapshotRecordsTheAppVersionAndAgentId() {
-        Harvest.getHarvestConfiguration().getDataToken().setAgentId(8765);
+        // getDataToken() returns a copy, so the token has to be set through the configuration
+        Harvest.getHarvestConfiguration().setData_token(new DataToken(1, 8765).asIntArray());
 
         new SessionContextManager().snapshotCurrentSessionContext();
 
