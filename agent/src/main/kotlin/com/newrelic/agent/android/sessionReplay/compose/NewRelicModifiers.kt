@@ -7,8 +7,8 @@ import androidx.compose.ui.semantics.semantics
  * NewRelic Compose modifiers for controlling session replay privacy behavior
  *
  * Privacy tags are hierarchical and automatically apply to all child elements within
- * a container. Child elements can override parent privacy settings by applying their
- * own privacy modifier.
+ * a container. A child can add privacy on top of its parent's setting, but it cannot
+ * loosen it: a parent's mask always wins over a child's unmask.
  *
  * Privacy tags affect both visual content and touch interactions:
  * - Masked elements will have their text/content hidden in session replay
@@ -20,7 +20,7 @@ import androidx.compose.ui.semantics.semantics
  *     Text("This is masked") // Inherits mask from parent Column
  *     Text("Also masked")    // Inherits mask from parent Column
  *     Button(onClick = {}) { Text("Sensitive Button") } // Touches are masked too
- *     Text("Visible!", modifier = Modifier.newRelicUnmask()) // Overrides parent mask
+ *     Text("Still masked", modifier = Modifier.newRelicUnmask()) // Parent mask wins over child unmask
  * }
  * ```
  */
@@ -32,7 +32,8 @@ object NewRelicModifiers {
      * and mask touch interactions on this element.
      *
      * When applied to a container (Column, Row, Box), all child elements will
-     * automatically be masked unless they explicitly use newRelicUnmask().
+     * automatically be masked, including children that use newRelicUnmask():
+     * a parent's mask always wins over a child's unmask.
      *
      * Effects:
      * - Visual content (text, images) will be hidden or redacted
@@ -46,9 +47,9 @@ object NewRelicModifiers {
 
     /**
      * Modifier that marks a Compose element to be unmasked in session replay.
-     * This will ensure the content and touch interactions are visible even when:
-     * - A parent container has masking enabled
-     * - Global masking is enabled
+     * This will ensure the content and touch interactions are visible even when
+     * global masking is enabled. It has no effect under a masked parent container:
+     * a parent's mask always wins over a child's unmask.
      *
      * Effects:
      * - Visual content will be captured normally

@@ -5,13 +5,13 @@ import android.graphics.Typeface;
 import android.widget.TextView;
 
 import com.newrelic.agent.android.AgentConfiguration;
-import com.newrelic.agent.android.R;
 import com.newrelic.agent.android.logging.AgentLog;
 import com.newrelic.agent.android.logging.AgentLogManager;
 import com.newrelic.agent.android.sessionReplay.internal.NewRelicIdGenerator;
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration;
 import com.newrelic.agent.android.sessionReplay.SessionReplayLocalConfiguration;
 import com.newrelic.agent.android.sessionReplay.internal.TextViewUtil;
+import com.newrelic.agent.android.sessionReplay.internal.ViewPrivacyUtils;
 import com.newrelic.agent.android.sessionReplay.models.Attributes;
 import com.newrelic.agent.android.sessionReplay.models.IncrementalEvent.MutationRecord;
 import com.newrelic.agent.android.sessionReplay.models.IncrementalEvent.RRWebMutationData;
@@ -445,20 +445,23 @@ public class SessionReplayTextViewThingy implements SessionReplayViewThingyInter
             return text;
         }
 
-        // Check if view has tags that prevent masking
-        Object viewTag = view.getTag();
-        Object privacyTag = view.getTag(R.id.newrelic_privacy);
-        boolean hasUnmaskTag = false;
-        if(Objects.equals(sessionReplayConfiguration.getMode(), "custom")) {
-            hasUnmaskTag = ("nr-unmask".equals(viewTag)) ||
-                    ("nr-unmask".equals(privacyTag)) || (view.getTag() != null && (sessionReplayConfiguration.shouldUnmaskViewTag(view.getTag().toString()) || sessionReplayLocalConfiguration.shouldUnmaskViewTag(view.getTag().toString()))) || checkMaskUnMaskViewClass(sessionReplayConfiguration.getUnmaskedViewClasses(), view) || checkMaskUnMaskViewClass(sessionReplayLocalConfiguration.getUnmaskedViewClasses(), view);
+        // Overrides come from the view's own tag, the customer-set newrelic_privacy tag, the state
+        // inherited from a masked ancestor (all resolved by ViewPrivacyUtils), and the configured
+        // tag/class rules. Unmask overrides only apply in custom mode.
+        boolean hasUnmaskOverride = false;
+        if (Objects.equals(sessionReplayConfiguration.getMode(), "custom")) {
+            hasUnmaskOverride = ViewPrivacyUtils.isUnmasked(view)
+                    || (view.getTag() != null && (sessionReplayConfiguration.shouldUnmaskViewTag(view.getTag().toString()) || sessionReplayLocalConfiguration.shouldUnmaskViewTag(view.getTag().toString())))
+                    || checkMaskUnMaskViewClass(sessionReplayConfiguration.getUnmaskedViewClasses(), view)
+                    || checkMaskUnMaskViewClass(sessionReplayLocalConfiguration.getUnmaskedViewClasses(), view);
         }
-        // Check if view has tag that forces masking
-        boolean hasMaskTag = ("nr-mask".equals(viewTag) || "nr-mask".equals(privacyTag)) || (view.getTag() != null && (sessionReplayConfiguration.shouldMaskViewTag(view.getTag().toString()) || sessionReplayLocalConfiguration.shouldMaskViewTag(view.getTag().toString()))) || checkMaskUnMaskViewClass(sessionReplayConfiguration.getMaskedViewClasses(),view) || checkMaskUnMaskViewClass(sessionReplayLocalConfiguration.getMaskedViewClasses(),view);
-        // Apply masking if needed:
-        // - If general masking is enabled AND no unmask tag AND not in unmask class list, OR
-        // - If has explicit mask tag OR class is explicitly masked
-        if ((shouldMask && !hasUnmaskTag) || (!shouldMask && hasMaskTag)) {
+        boolean hasMaskOverride = ViewPrivacyUtils.isMasked(view)
+                || (view.getTag() != null && (sessionReplayConfiguration.shouldMaskViewTag(view.getTag().toString()) || sessionReplayLocalConfiguration.shouldMaskViewTag(view.getTag().toString())))
+                || checkMaskUnMaskViewClass(sessionReplayConfiguration.getMaskedViewClasses(), view)
+                || checkMaskUnMaskViewClass(sessionReplayLocalConfiguration.getMaskedViewClasses(), view);
+
+        // Rule 3: any mask override wins over an unmask override on the same view.
+        if (ViewPrivacyUtils.shouldMask(shouldMask, hasMaskOverride, hasUnmaskOverride)) {
             StringBuilder maskedText = new StringBuilder();
             for (int i = 0; i < text.length(); i++) {
                 maskedText.append('*');

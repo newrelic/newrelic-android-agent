@@ -522,17 +522,48 @@ public class ViewTouchHandlerTest {
     }
 
     @Test
-    public void testGetMaskedViewIfNeeded_BothTags_UnmaskTakesPrecedence() {
+    public void testGetMaskedViewIfNeeded_BothTags_MaskTakesPrecedence() {
         View view = new View(context);
         view.setTag("nr-unmask"); // Main tag
         view.setTag(R.id.newrelic_privacy, "nr-mask"); // Privacy tag
 
-        // When both are present, unmask is checked first
+        // Rule 3: a view with both a mask and an unmask override is always masked
         View result = handler.getMaskedViewIfNeeded(view, true);
 
-        // Should not be masked (unmask takes precedence)
-        Assert.assertNotNull(result);
-        Assert.assertEquals(view, result);
+        Assert.assertNull(result);
+    }
+
+    @Test
+    public void testGetMaskedViewIfNeeded_OwnUnmaskPlusInheritedMask_ReturnsMasked() {
+        View view = new View(context);
+        view.setTag("nr-unmask");
+        view.setTag(R.id.newrelic_privacy_inherited, "nr-mask");
+
+        View result = handler.getMaskedViewIfNeeded(view, true);
+
+        Assert.assertNull(result);
+    }
+
+    @Test
+    public void testGetMaskedViewIfNeeded_UnmaskPlusMaskClassRule_ReturnsMasked() {
+        SessionReplayConfiguration.CustomMaskingRule rule = new SessionReplayConfiguration.CustomMaskingRule();
+        rule.setIdentifier("class");
+        rule.setOperator("equals");
+        rule.setType("mask");
+        List<String> names = new ArrayList<>();
+        names.add(TextView.class.getName());
+        rule.setName(names);
+        List<SessionReplayConfiguration.CustomMaskingRule> rules = new ArrayList<>();
+        rules.add(rule);
+        configuration.setCustomMaskingRules(rules);
+        configuration.processCustomMaskingRules();
+
+        TextView textView = new TextView(context);
+        textView.setTag("nr-unmask");
+
+        View result = handler.getMaskedViewIfNeeded(textView, true);
+
+        Assert.assertNull(result);
     }
 
     // ==================== GET MASKED VIEW IF NEEDED - COMPLEX SCENARIOS ====================

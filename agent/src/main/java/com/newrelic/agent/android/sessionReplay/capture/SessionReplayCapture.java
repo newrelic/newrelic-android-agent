@@ -8,8 +8,6 @@ import android.view.ViewGroup;
 import androidx.compose.ui.platform.AndroidComposeView;
 
 import com.newrelic.agent.android.AgentConfiguration;
-import com.newrelic.agent.android.R;
-import com.newrelic.agent.android.sessionReplay.compose.ComposeSessionReplayConstants;
 import com.newrelic.agent.android.sessionReplay.compose.ComposeTreeCapture;
 import com.newrelic.agent.android.sessionReplay.internal.ViewPrivacyUtils;
 import com.newrelic.agent.android.sessionReplay.viewMapper.SessionReplayViewThingyInterface;
@@ -27,14 +25,25 @@ public class SessionReplayCapture {
     }
 
     public SessionReplayViewThingyInterface capture(View rootView, AgentConfiguration agentConfiguration) {
-        return recursivelyCapture(rootView,false,false);
+        return recursivelyCapture(rootView, null);
     }
 
-    private SessionReplayViewThingyInterface recursivelyCapture(View rootView,boolean shouldAddMask,boolean shouldAddUnMask) {
+    /**
+     * @param inheritedTag the privacy keyword (mask or unmask) handed down by this view's
+     *                     ancestors, or null when it inherits nothing
+     */
+    private SessionReplayViewThingyInterface recursivelyCapture(View rootView, String inheritedTag) {
         // Check if this view is blocked — return a black rectangle with no children
         if (ViewPrivacyUtils.isBlocked(rootView)) {
             return recorder.recordBlockedView(rootView);
         }
+
+        // Record what this view inherited (clearing it when nothing is inherited) in the agent's
+        // private slot, then work out what its own children inherit. Computing the child state
+        // here, before recursing, means a whole subtree is correct on the first pass and a
+        // descendant's own android:tag cannot reset the cascade. Customer-set tags are never written.
+        ViewPrivacyUtils.setInheritedTag(rootView, inheritedTag);
+        String childInheritedTag = ViewPrivacyUtils.cascadeTag(rootView, inheritedTag);
 
         ArrayList<SessionReplayViewThingyInterface> childThingies = new ArrayList<>();
 
@@ -51,22 +60,7 @@ public class SessionReplayCapture {
                     continue;
                 }
 
-                // Check privacy tags via shared utility
-                String effectiveTag = ViewPrivacyUtils.getEffectivePrivacyTag(child);
-
-                boolean shouldAddMask1 = ComposeSessionReplayConstants.PrivacyTags.MASK.equals(effectiveTag);
-                boolean shouldAddUnMask1 = ComposeSessionReplayConstants.PrivacyTags.UNMASK.equals(effectiveTag);
-
-
-                if(shouldAddMask &&  !shouldAddUnMask1 ) {
-                    child.setTag(R.id.newrelic_privacy, ComposeSessionReplayConstants.PrivacyTags.MASK);
-                }
-
-                if(shouldAddUnMask && !shouldAddMask1) {
-                    child.setTag(R.id.newrelic_privacy, ComposeSessionReplayConstants.PrivacyTags.UNMASK);
-                }
-
-                childThingies.add(recursivelyCapture(((ViewGroup) rootView).getChildAt(i), shouldAddMask1, shouldAddUnMask1));
+                childThingies.add(recursivelyCapture(child, childInheritedTag));
             }
         }
 
