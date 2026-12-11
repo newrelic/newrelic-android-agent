@@ -11,6 +11,7 @@ import com.newrelic.agent.android.sessioncontext.SessionContextStore;
 import com.newrelic.agent.android.sessioncontext.SessionManifest;
 import com.newrelic.agent.android.FeatureFlag;
 import com.newrelic.agent.android.harvest.DeviceInformation;
+import com.newrelic.agent.android.harvest.DataToken;
 import com.newrelic.agent.android.harvest.Harvest;
 import com.newrelic.agent.android.harvest.HarvestData;
 import com.newrelic.agent.android.harvest.Harvester;
@@ -67,11 +68,13 @@ public class AnalyticsControllerImplTests {
 
     private AnalyticsControllerImpl controller;
     private AgentConfiguration config;
+    private int[] originalDataToken;
 
     @Before
     public void preTest() {
         AgentLogManager.setAgentLog(new ConsoleAgentLog());
         AgentLogManager.getAgentLog().setLevel(0);
+        originalDataToken = Harvest.getHarvestConfiguration().getData_token();
         config = new AgentConfiguration();
         config.setEnableAnalyticsEvents(true);
         config.setEventStore(new TestEventStore());
@@ -97,7 +100,8 @@ public class AnalyticsControllerImplTests {
 
     @After
     public void tearDown() throws Exception {
-
+        // The default harvest configuration is shared by every test in the JVM
+        Harvest.getHarvestConfiguration().setData_token(originalDataToken);
     }
 
     private static final int CURRENT_AGENT_ID = 2002;
@@ -105,7 +109,8 @@ public class AnalyticsControllerImplTests {
     /** Initialize the controller with a session context store, and make agentId {@link #CURRENT_AGENT_ID} the current one. */
     private InMemorySessionContextStore storeWithCurrentAgentId() {
         controller.initialize(config, new StubAgentImpl());
-        Harvest.getHarvestConfiguration().getDataToken().setAgentId(CURRENT_AGENT_ID);
+        // getDataToken() returns a copy, so the token has to be set through the configuration
+        Harvest.getHarvestConfiguration().setData_token(new DataToken(1, CURRENT_AGENT_ID).asIntArray());
         InMemorySessionContextStore store = new InMemorySessionContextStore();
         AgentConfiguration.getInstance().setSessionContextStore(store);
         return store;
