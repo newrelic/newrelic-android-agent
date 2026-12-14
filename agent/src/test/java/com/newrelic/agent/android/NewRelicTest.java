@@ -221,50 +221,38 @@ public class NewRelicTest {
 
     @Test
     public void testUsingCollectorAddressWithDefaultHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCollectorAddress");
         nrInstance.usingCollectorAddress("mobile-collector.newrelic.com");
         Assert.assertFalse("Should not emit /Custom SM for default host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
     }
 
     @Test
     public void testUsingCollectorAddressWithCustomHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCollectorAddress");
         nrInstance.usingCollectorAddress("my-collector.example.com");
         Assert.assertTrue("Should emit /Custom SM for non-newrelic.com host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
     }
 
     @Test
     public void testUsingCollectorAddressWithRegionalHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCollectorAddress");
         nrInstance.usingCollectorAddress("mobile-collector.eu01.nr-data.net");
         Assert.assertFalse("Should not emit /Custom SM for regional nr-data.net host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
     }
 
     @Test
     public void testUsingCollectorAddressWithNullAddress() {
-        String defaultHost = agentConfiguration.getCollectorHost();
-        nrInstance.usingCollectorAddress(null);
-        Assert.assertEquals("Should not change collector host for null address", defaultHost, agentConfiguration.getCollectorHost());
+        assertCollectorAddressIgnored(null);
     }
 
     @Test
     public void testUsingCollectorAddressWithEmptyAddress() {
-        String defaultHost = agentConfiguration.getCollectorHost();
-        nrInstance.usingCollectorAddress("");
-        Assert.assertEquals("Should not change collector host for empty address", defaultHost, agentConfiguration.getCollectorHost());
+        assertCollectorAddressIgnored("");
     }
 
     @Test
     public void testUsingCollectorAddressWithUrlFormDefaultHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCollectorAddress");
         // URL with scheme + path — toHost must extract the hostname before classifying
         nrInstance.usingCollectorAddress("https://mobile-collector.newrelic.com/mobile");
         Assert.assertFalse("Should not emit /Custom SM for URL-form default host with path", StatsEngine.notice().getStatsMap().containsKey(customMetric));
@@ -272,9 +260,7 @@ public class NewRelicTest {
 
     @Test
     public void testUsingCollectorAddressWithPortQualifiedDefaultHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCollectorAddress");
         nrInstance.usingCollectorAddress("mobile-collector.newrelic.com:443");
         Assert.assertFalse("Should not emit /Custom SM for port-qualified default host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
     }
@@ -320,27 +306,21 @@ public class NewRelicTest {
 
     @Test
     public void testUsingCrashCollectorAddressWithDefaultHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCollectorAddress");
         nrInstance.usingCrashCollectorAddress("mobile-crash.newrelic.com");
         Assert.assertFalse("Should not emit /Custom SM for default crash host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
     }
 
     @Test
     public void testUsingCrashCollectorAddressWithCustomHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCrashCollectorAddress");
         nrInstance.usingCrashCollectorAddress("my-crash.example.com");
         Assert.assertTrue("Should emit /Custom SM for non-newrelic.com crash host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
     }
 
     @Test
     public void testUsingCrashCollectorAddressWithRegionalHost() {
-        final String customMetric = MetricNames.SUPPORTABILITY_API
-                .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress/Custom")
-                .replace("<framework>/<frameworkVersion>/", "");
+        final String customMetric = createCustomMetric("usingCrashCollectorAddress");
         nrInstance.usingCrashCollectorAddress("mobile-crash.eu01.nr-data.net");
         Assert.assertFalse("Should not emit /Custom SM for regional nr-data.net crash host", StatsEngine.notice().getStatsMap().containsKey(customMetric));
     }
@@ -1915,5 +1895,28 @@ public class NewRelicTest {
                 .filter(analyticsAttribute -> analyticsAttribute.getName().equalsIgnoreCase(name))
                 .findFirst()
                 .orElse(null);
+    }
+
+    private void assertCollectorAddressIgnored(String address) {
+        try {
+            AgentLog mockLog = Mockito.mock(AgentLog.class);
+            AgentLogManager.setAgentLog(mockLog);
+            String defaultHost = agentConfiguration.getCollectorHost();
+
+            ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+
+            nrInstance.usingCollectorAddress(address);
+            Mockito.verify(mockLog).warn(captor.capture());
+            Assert.assertTrue("Warning should mention EMPTY", captor.getValue().contains("EMPTY"));
+            Assert.assertEquals("Should not change collector host", defaultHost, agentConfiguration.getCollectorHost());
+        } finally {
+            AgentLogManager.setAgentLog(new ConsoleAgentLog());
+        }
+    }
+
+    private String createCustomMetric(String apiName) {
+        return MetricNames.SUPPORTABILITY_API
+                .replace(MetricNames.TAG_NAME, (apiName + "/Custom"))
+                .replace("<framework>/<frameworkVersion>/", "");
     }
 }
