@@ -16,10 +16,12 @@ import com.newrelic.agent.android.sessionReplay.SessionReplayConfigListener
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfigListenerTestSupport
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration
 import com.newrelic.agent.android.sessionReplay.SessionReplayMode
+import com.newrelic.agent.android.sessionReplay.SessionResetListener
 import com.newrelic.agent.android.stats.StatsEngine
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -467,5 +469,159 @@ class AndroidAgentImplSessionReplayConfigListenerTest {
 
         assertEquals(offShape, calls.last())
         assertEquals(calls.last(), NewRelic.getSessionReplayConfiguration())
+    }
+
+    // ---- session reset (NR-645454) ----
+
+    private val resets = mutableListOf<Pair<String, Map<String, Any>>>()
+    private val order = mutableListOf<String>()
+    private val resetListener = SessionResetListener { sessionId, configuration ->
+        resets.add(sessionId to configuration)
+        order.add("reset")
+    }
+    private val orderedConfigListener = SessionReplayConfigListener { order.add("config") }
+
+    /** The session id the notifier reads is the shared AgentConfiguration's, so the agent must use it. */
+    private fun useTheSharedConfiguration() {
+        agentConfiguration = AgentConfiguration.getInstance().apply {
+            applicationToken = "ab20dfe5-96d2-4c6d-b975-3fe9d8778dfc"
+        }
+    }
+
+    /** Starts the agent on the shared configuration with both listener kinds, then forgets what boot reported. */
+    private fun startedAgentListeningForResets(): AndroidAgentImpl {
+        useTheSharedConfiguration()
+        val impl = startedAgent()
+        NewRelic.started = true
+        SessionReplay.addSessionResetListener(resetListener)
+        SessionReplay.addConfigListener(orderedConfigListener)
+        idle()
+        resets.clear()
+        order.clear()
+        return impl
+    }
+
+    @Test
+    fun theFirstConfigurationOfASessionAnnouncesTheSessionBeforeIt() {
+        val impl = startedAgentListeningForResets()
+
+        impl.onHarvestConnected() // the connect response resolves replay as disabled
+        idle()
+
+        assertEquals(listOf("reset", "config"), order)
+        assertEquals(1, resets.size)
+        assertEquals(agentConfiguration.sessionID, resets[0].first)
+        assertEquals(offShape, resets[0].second)
+    }
+
+    @Test
+    fun aReconnectInTheSameSessionDoesNotAnnounceAgain() {
+        val impl = startedAgentListeningForResets()
+        impl.onHarvestConnected()
+        idle()
+        order.clear()
+
+        impl.onHarvestConnected()
+        impl.onHarvestConfigurationChanged()
+        idle()
+
+        assertEquals("the session was announced once", 1, resets.size)
+        assertEquals(listOf("config", "config"), order)
+    }
+
+    @Test
+    fun theFourHourLimitAndSetUserIdAnnounceTheNewSession() {
+        // both end in Harvest.notifySessionRestarted(), which calls onSessionRestarted() after the new id exists
+        val impl = startedAgentListeningForResets()
+        impl.onHarvestConnected()
+        idle()
+        val firstSession = agentConfiguration.sessionID
+
+        agentConfiguration.provideSessionId()
+        impl.onSessionRestarted()
+        idle()
+
+        assertEquals(2, resets.size)
+        assertEquals(firstSession, resets[0].first)
+        assertNotEquals(firstSession, resets[1].first)
+        assertEquals(agentConfiguration.sessionID, resets[1].first)
+        assertEquals(listOf("reset", "config", "reset", "config"), order)
+    }
+
+    @Test
+    fun aNewSessionWhoseRecorderIsSkippedInTheBackgroundAnnouncesTheOffConfiguration() {
+        val impl = startedAgentListeningForResets()
+        impl.configureToSampleFull() // announces the first session
+        resets.clear()
+        order.clear()
+
+        agentConfiguration.provideSessionId()
+        restartSessionInTheBackground(impl)
+
+        assertEquals(1, resets.size)
+        assertEquals(agentConfiguration.sessionID, resets[0].first)
+        assertEquals("off", resets[0].second["recordingMode"])
+        assertEquals(listOf("reset", "config"), order)
+    }
+
+    @Test
+    fun aSavedConfigurationAnnouncesTheSessionAtBoot() {
+        saveSessionReplayConfiguration { sampleToOff() }
+        useTheSharedConfiguration()
+        SessionReplay.addSessionResetListener(resetListener)
+        SessionReplay.addConfigListener(orderedConfigListener)
+
+        startAgent()
+        idle()
+
+        assertEquals(listOf("reset", "config"), order)
+        assertEquals(agentConfiguration.sessionID, resets[0].first)
+        assertEquals("off", resets[0].second["recordingMode"])
+    }
+
+    @Test
+    fun returningFromTheBackgroundIntoANewSessionAnnouncesIt() {
+        saveSessionReplayConfiguration { sampleToOff() }
+        useTheSharedConfiguration()
+        SessionReplay.addSessionResetListener(resetListener)
+        val impl = startAgent()
+        idle()
+        val firstSession = resets.single().first
+
+        // what the foreground does: stop() when the app left, then start(), which initializes again
+        impl.stop(false)
+        impl.initialize()
+        idle()
+
+        assertEquals(2, resets.size)
+        assertEquals(firstSession, resets[0].first)
+        assertNotEquals(firstSession, resets[1].first)
+        assertEquals(agentConfiguration.sessionID, resets[1].first)
+    }
+
+    @Test
+    fun aThrowingResetListenerDoesNotBreakTheAgentOrTheOtherListeners() {
+        SessionReplay.addSessionResetListener(SessionResetListener { _, _ -> throw IllegalStateException("listener bug") })
+        val impl = startedAgentListeningForResets()
+
+        impl.onHarvestConnected()
+        idle() // must not throw
+
+        assertEquals(1, resets.size)
+        assertEquals(listOf("reset", "config"), order)
+    }
+
+    @Test
+    fun theResetConfigurationEqualsTheGetterAfterTheNewSessionIsSampled() {
+        val impl = startedAgentListeningForResets()
+        impl.configureToSampleFull()
+        resets.clear()
+
+        agentConfiguration.provideSessionId()
+        impl.onSessionRestarted()
+        idle()
+
+        assertEquals(NewRelic.getSessionReplayConfiguration(), resets.single().second)
+        assertEquals("full", resets.single().second["recordingMode"])
     }
 }
