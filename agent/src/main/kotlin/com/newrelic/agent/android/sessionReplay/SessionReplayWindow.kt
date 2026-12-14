@@ -7,7 +7,6 @@ package com.newrelic.agent.android.sessionReplay
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
-import com.newrelic.agent.android.sessionReplay.models.RRWebEvent
 
 /**
  * Chooses which events an error-mode sliding window keeps when the capture source is not the
@@ -38,7 +37,7 @@ internal object SessionReplayWindow {
         var start = -1
         var firstMeta = -1
         for (i in 0 until events.size()) {
-            if (!isMeta(events[i])) continue
+            if (!RrwebEvents.isMeta(events[i])) continue
             if (firstMeta < 0) firstMeta = i
             if (i <= firstRecent) start = i
         }
@@ -63,11 +62,5 @@ internal object SessionReplayWindow {
         if (!event.isJsonObject) return null
         val value = event.asJsonObject.get("timestamp") ?: return null
         return if (value.isJsonPrimitive && value.asJsonPrimitive.isNumber) value.asLong else null
-    }
-
-    private fun isMeta(event: JsonElement): Boolean {
-        if (!event.isJsonObject) return false
-        val type = event.asJsonObject.get("type") ?: return false
-        return type.isJsonPrimitive && type.asJsonPrimitive.isNumber && type.asInt == RRWebEvent.RRWE_EVENT_META
     }
 }
