@@ -8,7 +8,10 @@ package com.newrelic.agent.android.sessionReplay.internal
 import android.content.Context
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
+import android.widget.FrameLayout
 import com.newrelic.agent.android.R
+import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration
+import com.newrelic.agent.android.sessionReplay.SessionReplayLocalConfiguration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -160,5 +163,62 @@ class ViewPrivacyUtilsTest {
         // Customer tags untouched
         assertEquals("container", v.tag)
         assertEquals("nr-unmask", v.getTag(R.id.newrelic_privacy))
+    }
+
+    // ---- matchesMaskRule ----
+
+    private fun serverConfigWithMaskRule(identifier: String, name: String) =
+        SessionReplayConfiguration().apply {
+            setCustomMaskingRules(listOf(
+                SessionReplayConfiguration.CustomMaskingRule().apply {
+                    setIdentifier(identifier)
+                    setOperator("equals")
+                    setType("mask")
+                    setName(listOf(name))
+                }
+            ))
+            processCustomMaskingRules()
+        }
+
+    @Test
+    fun matchesMaskRule_serverTagRule() {
+        val cfg = serverConfigWithMaskRule("tag", "pii")
+        assertTrue(ViewPrivacyUtils.matchesMaskRule(view(own = "pii"), cfg, SessionReplayLocalConfiguration()))
+        assertFalse(ViewPrivacyUtils.matchesMaskRule(view(own = "other"), cfg, SessionReplayLocalConfiguration()))
+    }
+
+    @Test
+    fun matchesMaskRule_localTagRule() {
+        val local = SessionReplayLocalConfiguration().apply { addMaskViewTag("pii") }
+        assertTrue(ViewPrivacyUtils.matchesMaskRule(view(own = "pii"), SessionReplayConfiguration(), local))
+        assertFalse(ViewPrivacyUtils.matchesMaskRule(view(own = "other"), SessionReplayConfiguration(), local))
+    }
+
+    @Test
+    fun matchesMaskRule_classRule_includesSuperclasses() {
+        class Card(c: Context) : FrameLayout(c)
+        val local = SessionReplayLocalConfiguration().apply { addMaskViewClass(FrameLayout::class.java.name) }
+        assertTrue(ViewPrivacyUtils.matchesMaskRule(Card(context), SessionReplayConfiguration(), local))
+        assertFalse(ViewPrivacyUtils.matchesMaskRule(view(), SessionReplayConfiguration(), local))
+    }
+
+    @Test
+    fun matchesMaskRule_serverClassRule() {
+        val cfg = serverConfigWithMaskRule("class", FrameLayout::class.java.name)
+        assertTrue(ViewPrivacyUtils.matchesMaskRule(FrameLayout(context), cfg, SessionReplayLocalConfiguration()))
+    }
+
+    @Test
+    fun matchesMaskRule_ignoresUnmaskRulesAndUntaggedViews() {
+        val local = SessionReplayLocalConfiguration().apply { addUnmaskViewTag("pii") }
+        assertFalse(ViewPrivacyUtils.matchesMaskRule(view(own = "pii"), SessionReplayConfiguration(), local))
+        assertFalse(ViewPrivacyUtils.matchesMaskRule(view(), SessionReplayConfiguration(), local))
+    }
+
+    @Test
+    fun matchesMaskRule_toleratesNullConfigsAndUnprocessedRules() {
+        assertFalse(ViewPrivacyUtils.matchesMaskRule(view(own = "pii"), null, null))
+        // Server config whose rules were never processed has null tag and class sets
+        assertFalse(ViewPrivacyUtils.matchesMaskRule(view(own = "pii"), SessionReplayConfiguration(), SessionReplayLocalConfiguration()))
     }
 }

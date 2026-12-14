@@ -14,6 +14,7 @@ import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.newrelic.agent.android.AgentConfiguration
 import com.newrelic.agent.android.R
+import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration
 import com.newrelic.agent.android.sessionReplay.viewMapper.SessionReplayTextViewThingy
 import com.newrelic.agent.android.sessionReplay.viewMapper.SessionReplayViewThingyInterface
 import org.junit.Assert.assertEquals
@@ -200,5 +201,79 @@ class SessionReplayCaptureCascadeTest {
         assertEquals("******", deepestLabel(run(t.root)))
         assertEquals("nr-mask", t.p.getTag(R.id.newrelic_privacy)) // unchanged
         assertNull(t.p.getTag(R.id.newrelic_privacy_inherited)) // P inherited nothing
+    }
+
+    // ---- a container matched by a mask rule hands MASK down, like nr-mask ----
+
+    private fun serverMaskRule(identifier: String, name: String) {
+        val rule = SessionReplayConfiguration.CustomMaskingRule().apply {
+            setIdentifier(identifier)
+            setOperator("equals")
+            setType("mask")
+            setName(listOf(name))
+        }
+        agentConfig.sessionReplayConfiguration.apply {
+            setCustomMaskingRules(listOf(rule))
+            processCustomMaskingRules()
+        }
+    }
+
+    /** root(nr-unmask) -> card -> text, with the mode showing application text. */
+    private fun unmaskedRootOverCard(cardTag: String? = null, card: FrameLayout = box(cardTag)): Chain {
+        val root = box("nr-unmask")
+        val h = text()
+        root.addView(card)
+        card.addView(h)
+        return Chain(root, card, card, card, h)
+    }
+
+    @Test
+    fun containerMatchingServerTagRule_masksChildUnderInheritedUnmask() {
+        serverMaskRule("tag", "pii-card")
+        val t = unmaskedRootOverCard(cardTag = "pii-card")
+        assertEquals("******", deepestLabel(run(t.root)))
+    }
+
+    @Test
+    fun containerMatchingLocalTagRule_masksChildUnderInheritedUnmask() {
+        agentConfig.sessionReplayLocalConfiguration.addMaskViewTag("pii-card")
+        val t = unmaskedRootOverCard(cardTag = "pii-card")
+        assertEquals("******", deepestLabel(run(t.root)))
+    }
+
+    @Test
+    fun containerMatchingServerClassRule_masksChildUnderInheritedUnmask() {
+        serverMaskRule("class", FrameLayout::class.java.name)
+        val t = unmaskedRootOverCard()
+        assertEquals("******", deepestLabel(run(t.root)))
+    }
+
+    @Test
+    fun containerMatchingLocalClassRule_masksChildUnderInheritedUnmask() {
+        agentConfig.sessionReplayLocalConfiguration.addMaskViewClass(FrameLayout::class.java.name)
+        val t = unmaskedRootOverCard()
+        assertEquals("******", deepestLabel(run(t.root)))
+    }
+
+    @Test
+    fun containerWhoseSuperclassMatchesClassRule_masksChild() {
+        class Card(c: Context) : FrameLayout(c)
+        agentConfig.sessionReplayLocalConfiguration.addMaskViewClass(FrameLayout::class.java.name)
+        val t = unmaskedRootOverCard(card = Card(context))
+        assertEquals("******", deepestLabel(run(t.root)))
+    }
+
+    @Test
+    fun containerMatchingMaskRule_masksChildWithoutAnyUnmaskAncestor() {
+        agentConfig.sessionReplayLocalConfiguration.addMaskViewTag("pii-card")
+        val t = chain(pTag = "pii-card")
+        assertEquals("******", deepestLabel(run(t.root)))
+    }
+
+    @Test
+    fun containerNotMatchingAnyRule_stillPassesUnmaskDown() {
+        agentConfig.sessionReplayLocalConfiguration.addMaskViewTag("pii-card")
+        val t = unmaskedRootOverCard(cardTag = "other-card")
+        assertEquals("secret", deepestLabel(run(t.root)))
     }
 }

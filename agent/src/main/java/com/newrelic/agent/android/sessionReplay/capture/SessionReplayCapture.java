@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import androidx.compose.ui.platform.AndroidComposeView;
 
 import com.newrelic.agent.android.AgentConfiguration;
+import com.newrelic.agent.android.sessionReplay.compose.ComposeSessionReplayConstants;
 import com.newrelic.agent.android.sessionReplay.compose.ComposeTreeCapture;
 import com.newrelic.agent.android.sessionReplay.internal.ViewPrivacyUtils;
 import com.newrelic.agent.android.sessionReplay.viewMapper.SessionReplayViewThingyInterface;
@@ -18,8 +19,10 @@ import java.util.ArrayList;
 public class SessionReplayCapture {
     private SessionReplayThingyRecorder recorder;
     private ComposeTreeCapture composeTreeCapture;
+    private final AgentConfiguration config;
 
     public SessionReplayCapture(AgentConfiguration config) {
+        this.config = config;
         this.recorder = new SessionReplayThingyRecorder(config);
         this.composeTreeCapture = new ComposeTreeCapture(recorder);
     }
@@ -43,7 +46,11 @@ public class SessionReplayCapture {
         // here, before recursing, means a whole subtree is correct on the first pass and a
         // descendant's own android:tag cannot reset the cascade. Customer-set tags are never written.
         ViewPrivacyUtils.setInheritedTag(rootView, inheritedTag);
-        String childInheritedTag = ViewPrivacyUtils.cascadeTag(rootView, inheritedTag);
+        // A view matched by a mask tag or class rule hands MASK down, the same as nr-mask.
+        String childInheritedTag = ViewPrivacyUtils.matchesMaskRule(rootView,
+                config.getSessionReplayConfiguration(), config.getSessionReplayLocalConfiguration())
+                ? ComposeSessionReplayConstants.PrivacyTags.MASK
+                : ViewPrivacyUtils.cascadeTag(rootView, inheritedTag);
 
         ArrayList<SessionReplayViewThingyInterface> childThingies = new ArrayList<>();
 

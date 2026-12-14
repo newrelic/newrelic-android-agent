@@ -4,9 +4,12 @@ import android.view.View;
 import android.view.ViewParent;
 
 import com.newrelic.agent.android.R;
+import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration;
+import com.newrelic.agent.android.sessionReplay.SessionReplayLocalConfiguration;
 import com.newrelic.agent.android.sessionReplay.compose.ComposeSessionReplayConstants;
 
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Shared privacy tag utilities for Android Views.
@@ -90,6 +93,40 @@ public final class ViewPrivacyUtils {
             return ComposeSessionReplayConstants.PrivacyTags.UNMASK;
         }
         return null;
+    }
+
+    /**
+     * Whether the view matches a mask tag rule or a mask class rule, from either the server
+     * or the local configuration. The view's own {@code android:tag} is compared with the tag
+     * rules; the class rules match the view's class or any of its superclasses.
+     * <p>
+     * A view that matches is treated like one carrying {@code nr-mask}: it hands MASK down to
+     * its children, so an ancestor's {@code nr-unmask} cannot reveal them.
+     */
+    public static boolean matchesMaskRule(View view, SessionReplayConfiguration config,
+                                          SessionReplayLocalConfiguration localConfig) {
+        Object tag = view.getTag();
+        if (tag != null) {
+            String tagName = tag.toString();
+            if ((config != null && config.shouldMaskViewTag(tagName))
+                    || (localConfig != null && localConfig.shouldMaskViewTag(tagName))) {
+                return true;
+            }
+        }
+        return matchesClass(view, config != null ? config.getMaskedViewClasses() : null)
+                || matchesClass(view, localConfig != null ? localConfig.getMaskedViewClasses() : null);
+    }
+
+    private static boolean matchesClass(View view, Set<String> viewClasses) {
+        if (viewClasses == null || viewClasses.isEmpty()) {
+            return false;
+        }
+        for (Class<?> clazz = view.getClass(); clazz != null; clazz = clazz.getSuperclass()) {
+            if (viewClasses.contains(clazz.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
