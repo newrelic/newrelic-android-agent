@@ -357,7 +357,7 @@ class SessionReplayEventIngestorTest {
 
     @Test
     fun aLateBatchFromTheOldSessionCannotOpenTheNewSessionsStream() {
-        ingestor.record("[$incremental]") // session-a, still queued
+        ingestor.record("[$meta,$fullSnapshot]") // session-a, still queued, and it carries a Meta
         session = "session-b"
         ingestor.record("[$incremental]") // session-b, but its stream has no Meta yet
         executor.drain()
