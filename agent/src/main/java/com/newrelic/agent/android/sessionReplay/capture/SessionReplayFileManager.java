@@ -11,6 +11,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.newrelic.agent.android.AgentConfiguration;
+import com.newrelic.agent.android.sessionReplay.SessionReplayWindow;
 import com.newrelic.agent.android.sessionReplay.touch.TouchTracker;
 import com.newrelic.agent.android.logging.AgentLog;
 import com.newrelic.agent.android.logging.AgentLogManager;
@@ -411,6 +412,21 @@ public class SessionReplayFileManager {
      * @param thresholdMs The time threshold in milliseconds (e.g., 15000 for 15 seconds)
      */
     public static void pruneEventsOlderThan(long thresholdMs) {
+        pruneEventsOlderThan(thresholdMs, false);
+    }
+
+    /**
+     * Prunes the working file for the ERROR mode sliding window.
+     * <p>
+     * With {@code keepFromLastMeta} the window is cut at a Meta instead of at the exact age: it starts
+     * at the last Meta at or before the cutoff, so it can reach back past the cutoff but always opens
+     * on a Meta and its FullSnapshot. Use it for events captured outside the agent, whose snapshots
+     * come on their own clock and not on the sliding window's tick. See {@link SessionReplayWindow}.
+     *
+     * @param thresholdMs      The time threshold in milliseconds (e.g., 15000 for 15 seconds)
+     * @param keepFromLastMeta true to start the kept window at a Meta rather than at the cutoff
+     */
+    public static void pruneEventsOlderThan(long thresholdMs, boolean keepFromLastMeta) {
         Callable<Void> pruneTask = new Callable<Void>() {
             @Override
             public Void call() throws Exception {
@@ -443,21 +459,25 @@ public class SessionReplayFileManager {
 
                         // Filter events to keep only those within the threshold
                         JsonArray recentEvents = new JsonArray();
-                        for (int i = 0; i < allEvents.size(); i++) {
-                            JsonObject event = allEvents.get(i).getAsJsonObject();
-                            try {
-                                if (event.has("timestamp")) {
-                                    long eventTimestamp = event.get("timestamp").getAsLong();
-                                    if (eventTimestamp >= cutoffTimeMs) {
+                        if (keepFromLastMeta) {
+                            recentEvents = SessionReplayWindow.keepFromLastMeta(allEvents, cutoffTimeMs);
+                        } else {
+                            for (int i = 0; i < allEvents.size(); i++) {
+                                JsonObject event = allEvents.get(i).getAsJsonObject();
+                                try {
+                                    if (event.has("timestamp")) {
+                                        long eventTimestamp = event.get("timestamp").getAsLong();
+                                        if (eventTimestamp >= cutoffTimeMs) {
+                                            recentEvents.add(event);
+                                        }
+                                    } else {
+                                        // Keep events without timestamp (shouldn't happen but be safe)
                                         recentEvents.add(event);
                                     }
-                                } else {
-                                    // Keep events without timestamp (shouldn't happen but be safe)
+                                } catch (Exception e) {
+                                    log.warn("Error filtering event during pruning, keeping event anyway");
                                     recentEvents.add(event);
                                 }
-                            } catch (Exception e) {
-                                log.warn("Error filtering event during pruning, keeping event anyway");
-                                recentEvents.add(event);
                             }
                         }
 

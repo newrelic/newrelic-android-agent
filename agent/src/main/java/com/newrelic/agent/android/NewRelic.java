@@ -1436,10 +1436,13 @@ public final class NewRelic {
      * recording; the batch is parsed and stored on a background thread, and nothing is
      * compressed or scanned here. There is no size cap on a call. A batch that
      * is not a JSON array of objects is dropped there, after the call has returned {@code "accepted"}.
+     * <p>
+     * In error mode the agent keeps only the most recent events and uploads them if an error
+     * switches the session to full recording; the call is accepted either way.
      *
      * @param eventsJSON a JSON array of rrweb events, in play order
      * @return {@code "accepted"} if the agent took the batch; {@code "dropped_disabled"} if session
-     * replay is not recording (not sampled, paused, session ended, disabled, error mode, or the agent
+     * replay is not recording (not sampled, paused, session ended, disabled, or the agent
      * has not started), the application framework is not Flutter (for example an add-to-app host that
      * starts the agent itself), or the agent could not queue the batch; {@code "dropped_invalid"} if the batch
      * is null, empty or blank. Drop a batch that was not accepted; do

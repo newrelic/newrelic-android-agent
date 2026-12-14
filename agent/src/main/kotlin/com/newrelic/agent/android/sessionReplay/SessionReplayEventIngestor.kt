@@ -87,9 +87,10 @@ internal class SessionReplayEventIngestor(
 
     /** @return one of the [Constants.SessionReplay] `INGEST_STATUS_*` values */
     fun record(events: String?): String {
-        // only FULL is recording; a mode added later stays closed until it is listed here
+        // FULL uploads at harvest; ERROR keeps the events in the working file's sliding window until an
+        // error switches the session to FULL. A mode added later stays closed until it is listed here
         when (modeSource.currentMode()) {
-            SessionReplayMode.FULL -> Unit
+            SessionReplayMode.FULL, SessionReplayMode.ERROR -> Unit
             else -> return Constants.SessionReplay.INGEST_STATUS_DROPPED_DISABLED
         }
         if (events.isNullOrBlank()) {
