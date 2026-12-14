@@ -108,7 +108,9 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
                 SessionReplayMode mode = getCurrentMode();
                 return mode != null ? mode : SessionReplayMode.OFF;
             },
-            SessionReplayConfigNotifier.mainThreadExecutor());
+            SessionReplayConfigNotifier.mainThreadExecutor(),
+            // also read under the notifier's lock: it takes no lock of its own while the id exists
+            () -> AgentConfiguration.getInstance().getSessionID());
 
     // Guards against double-init. initSessionReplay is invoked from both agent boot and
     // onHarvestConnected; without this flag the second call would recreate the processor,
@@ -790,6 +792,30 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      */
     public static void removeConfigListener(@Nullable SessionReplayConfigListener listener) {
         configNotifier.remove(listener);
+    }
+
+    /**
+     * Registers a listener that is called once for each new session, right before the config
+     * listeners hear that session's first configuration. See {@link SessionResetListener} for the
+     * triggers, the threading and the ordering.
+     * <p>
+     * A listener that registers after the current session was announced is not called for it: it
+     * hears the next session. Read {@code NewRelic.getSessionReplayConfiguration()} when starting.
+     *
+     * @param listener the listener; null is ignored, and adding the same instance twice is a no-op
+     */
+    public static void addSessionResetListener(@Nullable SessionResetListener listener) {
+        configNotifier.addResetListener(listener);
+    }
+
+    /**
+     * Unregisters a listener added with {@link #addSessionResetListener}. Unknown or null
+     * listeners are ignored.
+     *
+     * @param listener the listener to remove
+     */
+    public static void removeSessionResetListener(@Nullable SessionResetListener listener) {
+        configNotifier.removeResetListener(listener);
     }
 
     /**
