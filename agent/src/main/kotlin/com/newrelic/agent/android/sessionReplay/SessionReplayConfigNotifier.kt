@@ -35,7 +35,7 @@ internal fun interface SessionReplayModeSource {
  * The map is the snapshot: later harvests update the live configuration in place, and delivery
  * happens later on the main thread.
  */
-internal class SessionReplayConfigNotifier @JvmOverloads constructor(
+internal class SessionReplayConfigNotifier(
     private val modeSource: SessionReplayModeSource,
     private val executor: Executor,
     private val sessionIdSource: SessionReplaySessionIdSource = SessionReplaySessionIdSource { null },

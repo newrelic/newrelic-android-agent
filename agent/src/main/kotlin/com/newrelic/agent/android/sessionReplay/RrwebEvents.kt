@@ -7,6 +7,7 @@ package com.newrelic.agent.android.sessionReplay
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
+import com.newrelic.agent.android.sessionReplay.models.RRWebEvent
 
 /**
  * What the agent needs to know about an rrweb event without decoding it. One place defines a
@@ -14,15 +15,15 @@ import com.google.gson.JsonElement
  */
 internal object RrwebEvents {
 
-    /** rrweb's `EventType.Meta`: the viewport and url a player needs before it can draw a snapshot. */
-    const val TYPE_META = 4
-
-    /** True for a JSON object whose numeric `type` is [TYPE_META]. Anything else reads as not a Meta. */
+    /**
+     * True for a JSON object whose numeric `type` is [RRWebEvent.RRWE_EVENT_META]: the viewport and
+     * url a player needs before it can draw a snapshot. Anything else reads as not a Meta.
+     */
     @JvmStatic
     fun isMeta(event: JsonElement?): Boolean {
         if (event == null || !event.isJsonObject) return false
         val type = event.asJsonObject.get("type") ?: return false
-        return type.isJsonPrimitive && type.asJsonPrimitive.isNumber && type.asInt == TYPE_META
+        return type.isJsonPrimitive && type.asJsonPrimitive.isNumber && type.asInt == RRWebEvent.RRWE_EVENT_META
     }
 
     /** True if any event in [events] is a Meta. */
