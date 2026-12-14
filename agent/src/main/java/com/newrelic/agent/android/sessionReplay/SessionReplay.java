@@ -85,7 +85,9 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
             // would read it while this field is initialized, when it is still null. The class name is
             // needed because javac rejects a simple-name reference to a field declared later.
             () -> SessionReplay.isHarvesting.get(),
-            () -> StatsEngine.SUPPORTABILITY.inc(MetricNames.SUPPORTABILITY_SESSION_REPLAY_INGEST_PARSE_FAILED));
+            () -> StatsEngine.SUPPORTABILITY.inc(MetricNames.SUPPORTABILITY_SESSION_REPLAY_INGEST_PARSE_FAILED),
+            // read on the caller's thread to stamp a batch, and on the ingest thread to check the stamp
+            () -> AgentConfiguration.getInstance().getSessionID());
 
     /**
      * True when another SDK captures and encodes the replay and hands the events to

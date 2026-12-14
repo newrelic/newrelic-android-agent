@@ -51,6 +51,7 @@ class SessionReplayEventIngestorTest {
     private var parseFailures = 0
     private var mode: SessionReplayMode? = SessionReplayMode.FULL
     private var harvesting = false
+    private var session: String? = "session-a"
     private lateinit var ingestor: SessionReplayEventIngestor
 
     @Before
@@ -60,12 +61,14 @@ class SessionReplayEventIngestorTest {
         parseFailures = 0
         mode = SessionReplayMode.FULL
         harvesting = false
+        session = "session-a"
         ingestor = SessionReplayEventIngestor(
             { mode },
             executor,
             sink,
             { harvesting },
             { parseFailures++ },
+            { session },
         )
     }
 
@@ -127,7 +130,7 @@ class SessionReplayEventIngestorTest {
     @Test
     fun anUnpairedSurrogateIsNotCheckedAndStillReachesTheSink() {
         // record() does not scan the text; the file writer replaces what it cannot encode
-        assertEquals(Constants.SessionReplay.INGEST_STATUS_ACCEPTED, ingestor.record("[{\"x\":\"\uD83D\"}]"))
+        assertEquals(Constants.SessionReplay.INGEST_STATUS_ACCEPTED, ingestor.record("[{\"type\":4,\"x\":\"\uD83D\"}]"))
         executor.drain()
         assertEquals(1, sink.appended.size)
         assertEquals(0, parseFailures)
@@ -214,6 +217,7 @@ class SessionReplayEventIngestorTest {
             sink,
             { false },
             { parseFailures++ },
+            { "session-a" },
         )
 
         assertEquals(Constants.SessionReplay.INGEST_STATUS_DROPPED_DISABLED, rejecting.record("[]"))
@@ -244,7 +248,7 @@ class SessionReplayEventIngestorTest {
     @Test
     fun aBatchThatArrivesAfterTheHarvestButBeforeTheFlushDoesNotOvertakeHeldBatches() {
         harvesting = true
-        ingestor.record("""[{"n":1}]""")
+        ingestor.record("""[{"type":4,"n":1}]""")
         executor.drain()
 
         // the harvest ends and a new batch is queued before the flush task runs
@@ -255,17 +259,17 @@ class SessionReplayEventIngestorTest {
         executor.drain()
 
         assertEquals(
-            listOf(listOf("""{"n":1}"""), listOf("""{"n":2}"""), listOf("""{"n":3}""")),
+            listOf(listOf("""{"type":4,"n":1}"""), listOf("""{"n":2}"""), listOf("""{"n":3}""")),
             sink.appended,
         )
     }
 
     @Test
     fun batchesAreWrittenAtOnceWhenNoHarvestIsRunning() {
-        ingestor.record("""[{"n":1}]""")
+        ingestor.record("""[{"type":4,"n":1}]""")
         executor.drain()
 
-        assertEquals(listOf(listOf("""{"n":1}""")), sink.appended)
+        assertEquals(listOf(listOf("""{"type":4,"n":1}""")), sink.appended)
     }
 
     @Test
@@ -275,7 +279,7 @@ class SessionReplayEventIngestorTest {
 
         assertTrue(sink.appended.isEmpty())
 
-        ingestor.record("""[{"n":1}]""")
+        ingestor.record("""[{"type":4,"n":1}]""")
         executor.drain()
         assertEquals(1, sink.appended.size)
     }
@@ -288,9 +292,151 @@ class SessionReplayEventIngestorTest {
             sink,
             { false },
             { parseFailures++ },
+            { "session-a" },
         )
 
         rejecting.flushAfterHarvest()
+    }
+
+    // ---- the Meta gate and the session stamp ----
+
+    private val meta = """{"type":4,"data":{"href":"https://x"},"timestamp":1}"""
+    private val fullSnapshot = """{"type":2,"data":{},"timestamp":2}"""
+    private val incremental = """{"type":3,"data":{"source":0},"timestamp":3}"""
+
+    @Test
+    fun aSessionsFirstBatchWithoutAMetaIsDropped() {
+        assertEquals(Constants.SessionReplay.INGEST_STATUS_ACCEPTED, ingestor.record("[$incremental]"))
+        executor.drain()
+
+        assertTrue(sink.appended.isEmpty())
+        assertEquals("a gated batch is not a parse failure", 0, parseFailures)
+    }
+
+    @Test
+    fun aBatchWithAMetaIsWrittenWholeAndOpensTheStream() {
+        ingestor.record("[$incremental,$meta,$fullSnapshot]")
+        executor.drain()
+
+        assertEquals(listOf(listOf(incremental, meta, fullSnapshot)), sink.appended)
+    }
+
+    @Test
+    fun batchesWithoutAMetaPassOnceTheStreamIsOpen() {
+        ingestor.record("[$meta,$fullSnapshot]")
+        ingestor.record("[$incremental]")
+        executor.drain()
+
+        assertEquals(listOf(listOf(meta, fullSnapshot), listOf(incremental)), sink.appended)
+    }
+
+    @Test
+    fun aNewSessionClosesTheGateAgain() {
+        ingestor.record("[$meta,$fullSnapshot]")
+        executor.drain()
+        sink.appended.clear()
+
+        session = "session-b"
+        ingestor.record("[$incremental]")
+        executor.drain()
+        assertTrue("the new session has no Meta yet", sink.appended.isEmpty())
+
+        ingestor.record("[$meta,$fullSnapshot]")
+        executor.drain()
+        assertEquals(listOf(listOf(meta, fullSnapshot)), sink.appended)
+    }
+
+    @Test
+    fun aBatchStampedWithTheOldSessionIsDroppedEvenWhenItHoldsAMeta() {
+        ingestor.record("[$meta,$fullSnapshot]") // stamped session-a
+        session = "session-b" // the session resets before the ingest thread gets to it
+        executor.drain()
+
+        assertTrue(sink.appended.isEmpty())
+    }
+
+    @Test
+    fun aLateBatchFromTheOldSessionCannotOpenTheNewSessionsStream() {
+        ingestor.record("[$incremental]") // session-a, still queued
+        session = "session-b"
+        ingestor.record("[$incremental]") // session-b, but its stream has no Meta yet
+        executor.drain()
+        assertTrue(sink.appended.isEmpty())
+
+        ingestor.record("[$meta,$fullSnapshot]")
+        executor.drain()
+        assertEquals(listOf(listOf(meta, fullSnapshot)), sink.appended)
+    }
+
+    @Test
+    fun aBatchHeldDuringAHarvestIsDroppedWhenTheSessionChangesBeforeTheFlush() {
+        harvesting = true
+        ingestor.record("[$meta,$fullSnapshot]") // session-a
+        executor.drain()
+
+        session = "session-b"
+        harvesting = false
+        ingestor.flushAfterHarvest()
+        executor.drain()
+
+        assertTrue("the held batch belongs to the old session", sink.appended.isEmpty())
+    }
+
+    @Test
+    fun aBatchHeldInTheOldSessionDoesNotBlockTheNewSessionsFirstBatch() {
+        val oldMeta = """{"type":4,"n":"old"}"""
+        val newMeta = """{"type":4,"n":"new"}"""
+        harvesting = true
+        ingestor.record("[$oldMeta]")
+        executor.drain()
+
+        session = "session-b"
+        harvesting = false
+        ingestor.flushAfterHarvest()
+        ingestor.record("[$newMeta]")
+        executor.drain()
+
+        assertEquals(listOf(listOf(newMeta)), sink.appended)
+    }
+
+    @Test
+    fun aBatchHeldDuringAHarvestIsStillWrittenWhenTheSessionIsUnchanged() {
+        harvesting = true
+        ingestor.record("[$meta,$fullSnapshot]")
+        ingestor.record("[$incremental]")
+        executor.drain()
+
+        harvesting = false
+        ingestor.flushAfterHarvest()
+        executor.drain()
+
+        assertEquals(listOf(listOf(meta, fullSnapshot), listOf(incremental)), sink.appended)
+    }
+
+    @Test
+    fun aSessionIdSourceThatThrowsDropsTheBatchAndDoesNotThrow() {
+        val failing = SessionReplayEventIngestor(
+            { SessionReplayMode.FULL },
+            executor,
+            sink,
+            { false },
+            { parseFailures++ },
+            { throw IllegalStateException("id source bug") },
+        )
+
+        assertEquals(Constants.SessionReplay.INGEST_STATUS_DROPPED_DISABLED, failing.record("[$meta]"))
+        executor.drain()
+        assertTrue(sink.appended.isEmpty())
+    }
+
+    @Test
+    fun aMissingSessionIdDropsEveryBatch() {
+        session = null
+
+        ingestor.record("[$meta,$fullSnapshot]")
+        executor.drain()
+
+        assertTrue(sink.appended.isEmpty())
     }
 
     // ---- the production executor ----
