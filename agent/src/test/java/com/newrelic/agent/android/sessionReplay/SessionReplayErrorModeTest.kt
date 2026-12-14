@@ -22,6 +22,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * ERROR mode for events captured outside the agent (Flutter): they are buffered in the working
@@ -118,7 +120,7 @@ class SessionReplayErrorModeTest {
         )
         awaitTypes(listOf(meta, full, inc, meta, full, inc, inc))
 
-        SessionReplayFileManager.pruneEventsOlderThan(15_000L, true)
+        SessionReplayFileManager.pruneEventsOlderThan(15_000L, true) { true }
 
         awaitTypes(listOf(meta, full, inc, inc))
     }
@@ -160,6 +162,22 @@ class SessionReplayErrorModeTest {
         tick()
         Thread.sleep(300) // a prune, had one been queued, finishes in a few ms
 
+        assertEquals(listOf(meta, full, inc), types())
+    }
+
+    @Test
+    fun aPruneWhoseWindowHasEndedLeavesTheBufferAlone() {
+        SessionReplay.recordSessionReplayEvents(batch(meta to 40_000L, full to 40_000L, inc to 1_000L))
+        awaitTypes(listOf(meta, full, inc))
+        val asked = CountDownLatch(1)
+
+        SessionReplayFileManager.pruneEventsOlderThan(15_000L, true) {
+            asked.countDown()
+            false
+        }
+
+        // the guard runs before the task touches the file, so once it has been asked the outcome is final
+        assertTrue(asked.await(5, TimeUnit.SECONDS))
         assertEquals(listOf(meta, full, inc), types())
     }
 

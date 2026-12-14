@@ -30,6 +30,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * Manages file operations for session replay data.
@@ -412,7 +413,7 @@ public class SessionReplayFileManager {
      * @param thresholdMs The time threshold in milliseconds (e.g., 15000 for 15 seconds)
      */
     public static void pruneEventsOlderThan(long thresholdMs) {
-        pruneEventsOlderThan(thresholdMs, false);
+        pruneEventsOlderThan(thresholdMs, false, () -> true);
     }
 
     /**
@@ -423,15 +424,24 @@ public class SessionReplayFileManager {
      * on a Meta and its FullSnapshot. Use it for events captured outside the agent, whose snapshots
      * come on their own clock and not on the sliding window's tick. See {@link SessionReplayWindow}.
      *
+     * The prune runs later on the file-write pool, so {@code shouldPrune} is asked again once the task
+     * holds the file lock. A prune whose window has ended in the meantime leaves the file alone.
+     *
      * @param thresholdMs      The time threshold in milliseconds (e.g., 15000 for 15 seconds)
      * @param keepFromLastMeta true to start the kept window at a Meta rather than at the cutoff
+     * @param shouldPrune      asked under the file lock; false skips the prune
      */
-    public static void pruneEventsOlderThan(long thresholdMs, boolean keepFromLastMeta) {
+    public static void pruneEventsOlderThan(long thresholdMs, boolean keepFromLastMeta, BooleanSupplier shouldPrune) {
         Callable<Void> pruneTask = new Callable<Void>() {
             @Override
             public Void call() throws Exception {
                 synchronized (fileSyncLock) {
                     try {
+                        if (!shouldPrune.getAsBoolean()) {
+                            log.debug("Session replay window is no longer active, skipping prune");
+                            return null;
+                        }
+
                         if (workingSessionReplayFile == null || !workingSessionReplayFile.exists()) {
                             log.debug("Session replay file does not exist, nothing to prune");
                             return null;

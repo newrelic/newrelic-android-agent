@@ -597,7 +597,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      * Starts the sliding window timer for ERROR mode.
      * Every 15 seconds, triggers a full snapshot and prunes old data.
      */
-    private static synchronized void startSlidingWindowTimer() {
+    private static void startSlidingWindowTimer() {
         if (slidingWindowExecutor == null) {
             slidingWindowExecutor = Executors.newScheduledThreadPool(1, r -> {
                 Thread t = new Thread(r, "SessionReplaySlidingWindow");
@@ -623,7 +623,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      * Stops the sliding window timer for ERROR mode.
      * Called when transitioning from ERROR to FULL mode.
      */
-    private static synchronized void stopSlidingWindowTimer() {
+    private static void stopSlidingWindowTimer() {
         if (slidingWindowTask != null) {
             slidingWindowTask.cancel(false);
             slidingWindowTask = null;
@@ -638,7 +638,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
     private static void handleSlidingWindowTick() {
         try {
             // The window only exists in ERROR mode. A tick that was already running when the mode
-            // changed must not prune a buffer that now has to be uploaded whole.
+            // changed has nothing to prune; the prune task checks again when it runs.
             if (getCurrentMode() != SessionReplayMode.ERROR) {
                 log.debug("SessionReplay: Sliding window tick skipped, not in ERROR mode");
                 return;
@@ -648,7 +648,10 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
             setTakeFullSnapshot(true);
             // Prune events older than 15 seconds. An external source (Flutter) takes its snapshots on
             // its own clock, so its window is cut at a Meta and not at the exact age.
-            SessionReplayFileManager.pruneEventsOlderThan(SLIDING_WINDOW_MS, isExternalCaptureSource());
+            // The prune runs later on the file-write pool, so it re-checks the mode itself: after an
+            // error the buffer has to reach the next harvest whole.
+            SessionReplayFileManager.pruneEventsOlderThan(SLIDING_WINDOW_MS, isExternalCaptureSource(),
+                    () -> getCurrentMode() == SessionReplayMode.ERROR);
         } catch (Exception e) {
             log.error("Error during sliding window tick", e);
         }
