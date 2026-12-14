@@ -4,7 +4,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import androidx.compose.ui.platform.ComposeView;
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration;
-import com.newrelic.agent.android.sessionReplay.compose.ComposeSessionReplayConstants;
 import com.newrelic.agent.android.sessionReplay.internal.NewRelicIdGenerator;
 import com.newrelic.agent.android.sessionReplay.internal.ViewPrivacyUtils;
 import com.newrelic.agent.android.util.ComposeChecker;
@@ -72,21 +71,17 @@ public class ViewTouchHandler {
                 return null;
             }
 
-            // Check if view has tags that prevent masking
-            String effectiveTag = ViewPrivacyUtils.getEffectivePrivacyTag(view);
-            boolean hasUnmaskTag = ComposeSessionReplayConstants.PrivacyTags.UNMASK.equals(effectiveTag) ||
+            // Overrides from tags (own, customer-set, inherited) and from configured tag/class rules
+            boolean hasUnmaskTag = ViewPrivacyUtils.isUnmasked(view) ||
                     (view.getTag() != null && sessionReplayConfiguration.shouldUnmaskViewTag(view.getTag().toString())) ||
                     checkMaskUnMaskViewClass(sessionReplayConfiguration.getUnmaskedViewClasses(), view);
 
-            // Check if view has tag that forces masking
-            boolean hasMaskTag = ComposeSessionReplayConstants.PrivacyTags.MASK.equals(effectiveTag) ||
+            boolean hasMaskTag = ViewPrivacyUtils.isMasked(view) ||
                     (view.getTag() != null && sessionReplayConfiguration.shouldMaskViewTag(view.getTag().toString())) ||
                     checkMaskUnMaskViewClass(sessionReplayConfiguration.getMaskedViewClasses(), view);
 
-            // Apply masking if needed:
-            // - If general masking is enabled AND no unmask tag AND not in unmask class list, OR
-            // - If has explicit mask tag OR class is explicitly masked
-            if ((shouldMask && !hasUnmaskTag) || (!shouldMask && hasMaskTag)) {
+            // Rule 3: any mask override wins over an unmask override on the same view.
+            if (ViewPrivacyUtils.shouldMask(shouldMask, hasMaskTag, hasUnmaskTag)) {
                 return null;
             }
 

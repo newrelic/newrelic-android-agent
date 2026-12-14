@@ -46,6 +46,11 @@ class ComposeEditTextThingy(
     private fun extractEditableText(node: SemanticsNode): String {
         val editableTextValue = node.config.getOrNull(SemanticsProperties.EditableText) ?: return ""
 
+        // A password is masked whatever the user input setting or privacy tag says
+        if (isPassword(node)) {
+            return maskAll(editableTextValue.text)
+        }
+
         val shouldMaskText = sessionReplayConfiguration.isMaskUserInputText
         return getMaskedTextIfNeeded(node, editableTextValue.text, shouldMaskText)
     }

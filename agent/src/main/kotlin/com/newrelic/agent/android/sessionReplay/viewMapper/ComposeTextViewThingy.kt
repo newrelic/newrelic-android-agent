@@ -82,7 +82,12 @@ open class ComposeTextViewThingy(
         val textStyle = layoutInput?.style
         val rawText = extractTextFromSemantics(layoutInput)
         val shouldMaskText = shouldMaskComposeText(semanticsNode)
-        labelText = getMaskedTextIfNeeded(semanticsNode, rawText, shouldMaskText)
+        // A password is masked without consulting privacy tags, so nr-unmask cannot reveal it
+        labelText = if (isPassword(semanticsNode)) {
+            maskAll(rawText)
+        } else {
+            getMaskedTextIfNeeded(semanticsNode, rawText, shouldMaskText)
+        }
         isSingleLine = (layoutResult?.lineCount ?: 1) <= 1
 
         val textStyling = extractTextStyling(textStyle)
@@ -100,10 +105,6 @@ open class ComposeTextViewThingy(
     }
 
     private fun shouldMaskComposeText(node: SemanticsNode): Boolean {
-        if (node.config.contains(SemanticsProperties.Password)) {
-            return true
-        }
-
         val isInput = node.config.contains(SemanticsProperties.EditableText)
         return if (isInput) (sessionReplayConfiguration.isMaskUserInputText )  else (sessionReplayConfiguration.isMaskApplicationText )
     }
@@ -339,6 +340,17 @@ open class ComposeTextViewThingy(
                 fontWeight != other.fontWeight
     }
 
+    /**
+     * Passwords are always masked, regardless of configuration or privacy tags.
+     */
+    protected fun isPassword(node: SemanticsNode): Boolean {
+        return node.config.contains(SemanticsProperties.Password)
+    }
+
+    protected fun maskAll(text: String): String {
+        return ComposeSessionReplayConstants.Masking.MASK_CHARACTER.repeat(text.length)
+    }
+
     protected fun getMaskedTextIfNeeded(node: SemanticsNode, text: String, shouldMask: Boolean): String {
         if (text.isEmpty()) return text
 
@@ -349,7 +361,7 @@ open class ComposeTextViewThingy(
         val hasMaskTag = privacyTag.equals(ComposeSessionReplayConstants.PrivacyTags.MASK)
 
         return if ((shouldMask && !hasUnmaskTag) || (!shouldMask && hasMaskTag)) {
-            ComposeSessionReplayConstants.Masking.MASK_CHARACTER.repeat(text.length)
+            maskAll(text)
         } else {
             text
         }

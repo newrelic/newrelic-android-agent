@@ -53,7 +53,8 @@ public class FileSessionContextStore extends AbstractFileStore<SessionManifest> 
                 manifest.getAttributes(),
                 manifest.getReachedFullMode() != null ? manifest.getReachedFullMode() : existing.getReachedFullMode(),
                 manifest.getIsFirstChunk() != null ? manifest.getIsFirstChunk() : existing.getIsFirstChunk(),
-                manifest.getExitReason() != null ? manifest.getExitReason() : existing.getExitReason());
+                manifest.getExitReason() != null ? manifest.getExitReason() : existing.getExitReason(),
+                manifest.getAppVersion() != null ? manifest.getAppVersion() : existing.getAppVersion());
         return storeInternal(merged);
     }
 
@@ -70,7 +71,8 @@ public class FileSessionContextStore extends AbstractFileStore<SessionManifest> 
                 existing != null ? existing.getSessionStartMs() : 0L, now,
                 existing != null ? existing.getAttributes() : null,
                 reachedFullMode, isFirstChunk,
-                existing != null ? existing.getExitReason() : null);
+                existing != null ? existing.getExitReason() : null,
+                existing != null ? existing.getAppVersion() : null);
         storeInternal(merged);
     }
 
@@ -88,7 +90,8 @@ public class FileSessionContextStore extends AbstractFileStore<SessionManifest> 
                 existing != null ? existing.getAttributes() : null,
                 existing != null ? existing.getReachedFullMode() : null,
                 existing != null ? existing.getIsFirstChunk() : null,
-                Integer.valueOf(exitReason)));
+                Integer.valueOf(exitReason),
+                existing != null ? existing.getAppVersion() : null));
     }
 
     @Override
