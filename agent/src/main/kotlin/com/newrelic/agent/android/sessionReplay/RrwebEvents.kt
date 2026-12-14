@@ -27,11 +27,5 @@ internal object RrwebEvents {
 
     /** True if any event in [events] is a Meta. */
     @JvmStatic
-    fun containsMeta(events: JsonArray?): Boolean {
-        if (events == null) return false
-        for (event in events) {
-            if (isMeta(event)) return true
-        }
-        return false
-    }
+    fun containsMeta(events: JsonArray?): Boolean = events?.any { isMeta(it) } ?: false
 }

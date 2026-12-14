@@ -201,7 +201,7 @@ internal class SessionReplayEventIngestor(
         var hasMeta = false
         for (element in elements) {
             if (!element.isJsonObject) return null
-            if (RrwebEvents.isMeta(element)) hasMeta = true
+            if (!hasMeta && RrwebEvents.isMeta(element)) hasMeta = true
             lines.add(element.toString())
         }
         return Batch(lines, hasMeta)
