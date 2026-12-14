@@ -458,10 +458,11 @@ public class SessionReplayFileManager {
                         }
 
                         // Filter events to keep only those within the threshold
-                        JsonArray recentEvents = new JsonArray();
+                        JsonArray recentEvents;
                         if (keepFromLastMeta) {
                             recentEvents = SessionReplayWindow.keepFromLastMeta(allEvents, cutoffTimeMs);
                         } else {
+                            recentEvents = new JsonArray();
                             for (int i = 0; i < allEvents.size(); i++) {
                                 JsonObject event = allEvents.get(i).getAsJsonObject();
                                 try {
@@ -479,6 +480,11 @@ public class SessionReplayFileManager {
                                     recentEvents.add(event);
                                 }
                             }
+                        }
+
+                        if (recentEvents.size() == allEvents.size()) {
+                            log.debug("Pruning: no old events to remove, kept " + recentEvents.size() + " events");
+                            return null;
                         }
 
                         log.debug("Pruning: removed " + (allEvents.size() - recentEvents.size()) + " old events, kept " + recentEvents.size() + " recent events");
