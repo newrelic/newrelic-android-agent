@@ -8,7 +8,6 @@ package com.newrelic.agent.android;
 
 import android.content.Context;
 import android.text.TextUtils;
-
 import com.newrelic.agent.android.agentdata.AgentDataController;
 import com.newrelic.agent.android.analytics.AnalyticsAttribute;
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
@@ -132,17 +131,10 @@ public final class NewRelic {
 
     private static String toHost(String address) {
         try {
-            URI uri = new URL(address).toURI();
-            String hostname = uri.getHost();
+            String hostname = new URI("//" + address).getHost();
             return hostname != null ? hostname : address;
-        } catch (MalformedURLException | URISyntaxException ignored) {
-            // Plain hostname, possibly with port — try parsing as URI authority
-            try {
-                String hostname = new URI("//" + address).getHost();
-                return hostname != null ? hostname : address;
-            } catch (URISyntaxException ignored2) {
-                return address;
-            }
+        } catch (URISyntaxException ignored) {
+            return address;
         }
     }
 
