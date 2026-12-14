@@ -280,6 +280,20 @@ public class NewRelicTest {
     }
 
     @Test
+    public void testUsingACustomCollectorHost() {
+        Assert.assertFalse(NewRelic.isCustomCollectorHost("mobile-collector.newrelic.com"));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost("mobile-crash.newrelic.com"));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost("gov-mobile-collector.newrelic.com"));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost("mobile-collector.eu01.nr-data.net"));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost("mobile-crash.eu01.nr-data.net"));
+        Assert.assertTrue(NewRelic.isCustomCollectorHost("my-collector.example.com"));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost(null));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost(""));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost("mobile-collector.NewRelic.COM"));
+        Assert.assertFalse(NewRelic.isCustomCollectorHost("mobile-collector.EU01.NR-DATA.NET"));
+    }
+
+    @Test
     public void testUsingCollectorAddressDoesNotLogCredentials() {
         AgentLog mockLog = Mockito.mock(AgentLog.class);
         AgentLogManager.setAgentLog(mockLog);
@@ -295,6 +309,8 @@ public class NewRelicTest {
             AgentLogManager.setAgentLog(new ConsoleAgentLog());
         }
     }
+
+
 
     @Test
     public void testUsingCrashCollectorAddress() {

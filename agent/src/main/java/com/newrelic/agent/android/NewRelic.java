@@ -49,6 +49,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -112,9 +113,17 @@ public final class NewRelic {
         return this;
     }
 
+    static boolean isCustomCollectorHost(String address) {
+        if (address == null || address.isEmpty()) {
+            return false;
+        }
+        String lower = address.toLowerCase(Locale.ROOT);
+        return !lower.endsWith(".newrelic.com") && !lower.endsWith(".nr-data.net");
+    }
+
     private static void warnIfCustomHost(String address, String apiName) {
         String validAddress = toHost(address);
-        if (AgentConfiguration.isCustomCollectorHost(validAddress)) {
+        if (NewRelic.isCustomCollectorHost(validAddress)) {
             log.warn(apiName + ": non-default collector address configured: " + validAddress);
             StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                     .replace(MetricNames.TAG_NAME, apiName + "/Custom"));

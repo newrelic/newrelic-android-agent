@@ -146,14 +146,6 @@ public class AgentConfiguration implements HarvestConfigurable {
         this.crashCollectorHost = crashCollectorHost;
     }
 
-    static boolean isCustomCollectorHost(String address) {
-        if (address == null || address.isEmpty()) {
-            return false;
-        }
-        String lower = address.toLowerCase(Locale.ROOT);
-        return !lower.endsWith(".newrelic.com") && !lower.endsWith(".nr-data.net");
-    }
-
     public boolean useSsl() {
         return useSsl;
     }

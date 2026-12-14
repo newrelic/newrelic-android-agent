@@ -344,17 +344,5 @@ public class AgentConfigurationTest {
         Assert.assertFalse(configuration.isApplicationFrameworkExplicit());
     }
 
-    @Test
-    public void testIsCustomCollectorHost() {
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.newrelic.com"));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-crash.newrelic.com"));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("gov-mobile-collector.newrelic.com"));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.eu01.nr-data.net"));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-crash.eu01.nr-data.net"));
-        Assert.assertTrue(AgentConfiguration.isCustomCollectorHost("my-collector.example.com"));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost(null));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost(""));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.NewRelic.COM"));
-        Assert.assertFalse(AgentConfiguration.isCustomCollectorHost("mobile-collector.EU01.NR-DATA.NET"));
-    }
+
 }
