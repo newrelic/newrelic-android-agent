@@ -37,7 +37,6 @@ import javax.net.ssl.HttpsURLConnection;
 public class SessionReplayReporter extends PayloadReporter {
     protected static final AtomicReference<SessionReplayReporter> instance = new AtomicReference<>(null);
     protected final SessionReplayStore sessionReplayStore;
-    private Boolean hasMeta = true;
 
     protected final Callable reportCachedSessionReplayDataCallable = new Callable() {
         @Override
@@ -252,9 +251,26 @@ public class SessionReplayReporter extends PayloadReporter {
         return true;
     }
 
+    /**
+     * Whether the upload holds a Meta is the caller's to say: it knows what the events are. A
+     * native capture writes a Meta with every full snapshot, and a Flutter chunk that carries only
+     * incrementals does not. Callers pass a Boolean, or the string form a recovered payload used
+     * to carry. Anything else, including nothing, reads as true, which is what native uploads
+     * always reported.
+     */
+    static boolean resolveHasMeta(Object value) {
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        if (value instanceof String) {
+            return !"false".equalsIgnoreCase(((String) value).trim());
+        }
+        return true;
+    }
+
     public Future reportSessionReplayData(Payload payload, Map<String, Object> attributes) throws IOException {
 
-        attributes.put(Constants.SessionReplay.HAS_META, hasMeta);
+        attributes.put(Constants.SessionReplay.HAS_META, resolveHasMeta(attributes.get(Constants.SessionReplay.HAS_META)));
         attributes.put(Constants.SessionReplay.DECOMPRESSED_BYTES, payload.getBytes().length);
 
         byte[] compressedBytes = gzipCompress(payload.getBytes());
