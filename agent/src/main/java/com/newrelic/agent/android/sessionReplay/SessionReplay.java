@@ -103,6 +103,16 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
                 && configuration.getApplicationFramework() == ApplicationFramework.Flutter;
     }
 
+    /**
+     * Whether an upload holds the Meta its player needs to start. A native capture writes a Meta
+     * with every full snapshot, so native uploads keep reporting true. Only a Flutter upload, whose
+     * later chunks hold incrementals alone, can lack one.
+     */
+    @VisibleForTesting
+    static boolean hasMeta(JsonArray events) {
+        return !isExternalCaptureSource() || RrwebEvents.containsMeta(events);
+    }
+
     // Process-lifetime: listeners survive deInitialize() and session restarts (NR-645445).
     // The mode source is read under the notifier's lock, so it must not take other locks.
     private static final SessionReplayConfigNotifier configNotifier = new SessionReplayConfigNotifier(
@@ -304,6 +314,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
         attributes.put(FIRST_TIMESTAMP, firstTimestamp);
         attributes.put(LAST_TIMESTAMP, lastTimestamp);
         attributes.put(Constants.SessionReplay.IS_FIRST_CHUNK, isFirstChunk);
+        attributes.put(Constants.SessionReplay.HAS_META, hasMeta(jsonArray));
 
         log.info("SessionReplay harvest: " + jsonArray.size() + " events, timestamps [" + firstTimestamp + " - " + lastTimestamp + "], isFirstChunk=" + isFirstChunk);
 
@@ -687,7 +698,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
             new SessionReplayOrphanRecoverer(
                     srDir, cfg.getSessionContextStore(),
                     SessionReplayReporter::reportSessionReplayData, cfg.getSessionID(),
-                    cfg.getPayloadTTL())
+                    cfg.getPayloadTTL(), isExternalCaptureSource())
                     .recover();
         } catch (Exception e) {
             log.error("SessionReplay: orphan recovery failed: " + e);
