@@ -17,7 +17,8 @@ internal fun interface SessionReplayModeSource {
 }
 
 /**
- * The [SessionReplayConfigListener]s registered through [SessionReplay.addConfigListener].
+ * The [SessionReplayConfigListener]s registered through [SessionReplay.addConfigListener], and
+ * the [SessionResetListener]s registered through [SessionReplay.addSessionResetListener].
  * One instance lives for the process, so listeners stay registered across sessions and agent
  * restarts.
  *
@@ -27,21 +28,30 @@ internal fun interface SessionReplayModeSource {
  * carry the final state, even when the harvest thread and the main thread change state at the
  * same time.
  *
+ * The first publish that sees a session id other than the one announced last also delivers the
+ * session-reset listeners, in the same task and before the config listeners. A reconnect within
+ * a session publishes the same id, so it only reaches the config listeners.
+ *
  * The map is the snapshot: later harvests update the live configuration in place, and delivery
  * happens later on the main thread.
  */
 internal class SessionReplayConfigNotifier(
     private val modeSource: SessionReplayModeSource,
     private val executor: Executor,
+    private val sessionIdSource: SessionReplaySessionIdSource = SessionReplaySessionIdSource { null },
 ) {
 
     private class State(val configuration: Map<String, Any>)
 
     private val lock = Any()
     private val listeners = CopyOnWriteArraySet<SessionReplayConfigListener>()
+    private val resetListeners = CopyOnWriteArraySet<SessionResetListener>()
 
     /** The latest published state, or null until the agent has resolved something. Guarded by [lock]. */
     private var last: State? = null
+
+    /** The session id whose start was announced last, even if nobody was listening. Guarded by [lock]. */
+    private var announcedSessionId: String? = null
 
     /**
      * @return true if [listener] was not already registered. If a state was published already,
@@ -73,6 +83,16 @@ internal class SessionReplayConfigNotifier(
     fun remove(listener: SessionReplayConfigListener?): Boolean = listener != null && listeners.remove(listener)
 
     /**
+     * @return true if [listener] was not already registered. Nothing is replayed: a listener that
+     * registers after the current session was announced hears the next session's start.
+     */
+    fun addResetListener(listener: SessionResetListener?): Boolean = listener != null && resetListeners.add(listener)
+
+    /** @return true if [listener] was registered */
+    fun removeResetListener(listener: SessionResetListener?): Boolean =
+        listener != null && resetListeners.remove(listener)
+
+    /**
      * Records the current state and tells the listeners that are registered right now. A listener
      * that registers after this call hears this state through its replay, not through this
      * delivery, so nobody hears it twice.
@@ -82,9 +102,17 @@ internal class SessionReplayConfigNotifier(
             synchronized(lock) {
                 val state = State(SessionReplayConfigMap.create(configuration, modeSource.currentMode()))
                 last = state
+                // taken before the early return so a session is announced once even to no listeners
+                val newSessionId = takeNewSessionId()
+                val resetTargets = if (newSessionId != null) resetListeners.toList() else emptyList()
                 val targets = listeners.toList()
-                if (targets.isEmpty()) return
-                executor.execute { targets.forEach { deliver(it, state) } }
+                if (resetTargets.isEmpty() && targets.isEmpty()) return
+                executor.execute {
+                    if (newSessionId != null) {
+                        resetTargets.forEach { deliverReset(it, newSessionId, state) }
+                    }
+                    targets.forEach { deliver(it, state) }
+                }
             }
         } catch (e: Exception) {
             // publish() runs inside harvester callbacks; nothing may escape into them
@@ -92,12 +120,31 @@ internal class SessionReplayConfigNotifier(
         }
     }
 
-    /** Forgets every listener and the latest state. For tests. */
+    /** Forgets every listener, the latest state and the announced session. For tests. */
     fun reset() {
         synchronized(lock) {
             listeners.clear()
+            resetListeners.clear()
             last = null
+            announcedSessionId = null
         }
+    }
+
+    /**
+     * The session id to announce, or null when there is none or it was announced already. Records
+     * the id it returns. Called with [lock] held. A source that fails only costs the announcement:
+     * the configuration is still delivered.
+     */
+    private fun takeNewSessionId(): String? {
+        val sessionId = try {
+            sessionIdSource.currentSessionId()
+        } catch (e: Exception) {
+            log("could not read the session id: $e")
+            null
+        }
+        if (sessionId.isNullOrEmpty() || sessionId == announcedSessionId) return null
+        announcedSessionId = sessionId
+        return sessionId
     }
 
     /**
@@ -112,6 +159,18 @@ internal class SessionReplayConfigNotifier(
             listener.onSessionReplayConfigChanged(state.configuration)
         } catch (t: Throwable) {
             AgentLogManager.getAgentLog().error("SessionReplay: config listener ${listener.javaClass.name} failed: $t")
+        }
+    }
+
+    /** Same isolation as [deliver], for a session-reset listener. */
+    private fun deliverReset(listener: SessionResetListener, sessionId: String, state: State) {
+        if (!resetListeners.contains(listener)) return
+        try {
+            listener.onSessionReset(sessionId, state.configuration)
+        } catch (t: Throwable) {
+            AgentLogManager.getAgentLog().error(
+                "SessionReplay: session reset listener ${listener.javaClass.name} failed: $t"
+            )
         }
     }
 

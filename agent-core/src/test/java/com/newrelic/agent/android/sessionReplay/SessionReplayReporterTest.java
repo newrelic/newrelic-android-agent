@@ -461,4 +461,56 @@ public class SessionReplayReporterTest {
             return false;
         }
     }
+
+    // ---- hasMeta is the caller's to report ----
+
+    @Test
+    public void testResolveHasMetaHonorsABoolean() {
+        Assert.assertFalse(SessionReplayReporter.resolveHasMeta(Boolean.FALSE));
+        Assert.assertTrue(SessionReplayReporter.resolveHasMeta(Boolean.TRUE));
+    }
+
+    @Test
+    public void testResolveHasMetaAcceptsTheStringForm() {
+        Assert.assertFalse(SessionReplayReporter.resolveHasMeta("false"));
+        Assert.assertFalse(SessionReplayReporter.resolveHasMeta("FALSE"));
+        Assert.assertFalse(SessionReplayReporter.resolveHasMeta(" false "));
+        Assert.assertTrue(SessionReplayReporter.resolveHasMeta("true"));
+    }
+
+    @Test
+    public void testResolveHasMetaDefaultsToTrue() {
+        Assert.assertTrue(SessionReplayReporter.resolveHasMeta(null));
+        Assert.assertTrue(SessionReplayReporter.resolveHasMeta(5));
+        Assert.assertTrue(SessionReplayReporter.resolveHasMeta("garbage"));
+    }
+
+    @Test
+    public void testReportSessionReplayDataKeepsAFalseHasMeta() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(Constants.SessionReplay.HAS_META, false);
+
+        reporter.reportSessionReplayData(new Payload("x".getBytes()), attributes);
+
+        Assert.assertEquals(Boolean.FALSE, attributes.get(Constants.SessionReplay.HAS_META));
+    }
+
+    @Test
+    public void testReportSessionReplayDataDefaultsHasMetaToTrueWhenAbsent() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+
+        reporter.reportSessionReplayData(new Payload("x".getBytes()), attributes);
+
+        Assert.assertEquals(Boolean.TRUE, attributes.get(Constants.SessionReplay.HAS_META));
+    }
+
+    @Test
+    public void testReportSessionReplayDataNormalizesAStringHasMetaToABoolean() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(Constants.SessionReplay.HAS_META, "false");
+
+        reporter.reportSessionReplayData(new Payload("x".getBytes()), attributes);
+
+        Assert.assertEquals(Boolean.FALSE, attributes.get(Constants.SessionReplay.HAS_META));
+    }
 }

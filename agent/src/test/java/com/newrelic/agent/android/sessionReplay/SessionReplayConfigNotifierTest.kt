@@ -7,6 +7,7 @@ package com.newrelic.agent.android.sessionReplay
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -52,11 +53,25 @@ class SessionReplayConfigNotifierTest {
         }
     }
 
+    private class Reset(val sessionId: String, val configuration: Map<String, Any>)
+
+    private class ResetRecorder(private val events: MutableList<String>? = null) : SessionResetListener {
+        val calls = mutableListOf<Reset>()
+
+        override fun onSessionReset(sessionId: String, configuration: Map<String, Any>) {
+            calls.add(Reset(sessionId, configuration))
+            events?.add("reset:$sessionId")
+        }
+    }
+
     private lateinit var executor: QueueExecutor
     private lateinit var notifier: SessionReplayConfigNotifier
 
     @Volatile
     private var mode = SessionReplayMode.OFF
+
+    @Volatile
+    private var sessionId: String? = "session-a"
 
     private fun config(enabled: Boolean = true, maskAllImages: Boolean = true) =
         SessionReplayConfiguration().apply {
@@ -68,7 +83,12 @@ class SessionReplayConfigNotifierTest {
     fun setUp() {
         executor = QueueExecutor()
         mode = SessionReplayMode.OFF
-        notifier = SessionReplayConfigNotifier(SessionReplayModeSource { mode }, executor)
+        sessionId = "session-a"
+        notifier = SessionReplayConfigNotifier(
+            SessionReplayModeSource { mode },
+            executor,
+            SessionReplaySessionIdSource { sessionId },
+        )
     }
 
     @Test
@@ -416,5 +436,228 @@ class SessionReplayConfigNotifierTest {
         second.join(5000)
 
         assertEquals(2, executor.size())
+    }
+
+    // ---- session reset ----
+
+    @Test
+    fun aNewSessionIdAnnouncesTheResetBeforeTheConfigurationFromOneTask() {
+        val events = mutableListOf<String>()
+        val resets = ResetRecorder(events)
+        val configs = Recorder()
+        notifier.addResetListener(resets)
+        notifier.add(SessionReplayConfigListener { events.add("config") })
+        notifier.add(configs)
+        mode = SessionReplayMode.FULL
+
+        notifier.publish(config())
+
+        assertEquals("reset and config share one executor task", 1, executor.size())
+        executor.drain()
+
+        assertEquals(listOf("reset:session-a", "config"), events)
+        assertEquals("session-a", resets.calls[0].sessionId)
+        assertSame(
+            "the reset carries the same map the configuration listeners get",
+            resets.calls[0].configuration,
+            configs.calls[0].configuration,
+        )
+        assertEquals("full", resets.calls[0].configuration["recordingMode"])
+    }
+
+    @Test
+    fun theSameSessionIdSendsOnlyTheConfiguration() {
+        val resets = ResetRecorder()
+        val configs = Recorder()
+        notifier.addResetListener(resets)
+        notifier.add(configs)
+
+        notifier.publish(config())
+        notifier.publish(config())
+        executor.drain()
+
+        assertEquals(1, resets.calls.size)
+        assertEquals(2, configs.calls.size)
+    }
+
+    @Test
+    fun aChangedSessionIdAnnouncesAgain() {
+        val resets = ResetRecorder()
+        notifier.addResetListener(resets)
+
+        notifier.publish(config())
+        sessionId = "session-b"
+        notifier.publish(config())
+        executor.drain()
+
+        assertEquals(listOf("session-a", "session-b"), resets.calls.map { it.sessionId })
+    }
+
+    @Test
+    fun theResetIsNotDeliveredOnThePublishingThread() {
+        val resets = ResetRecorder()
+        notifier.addResetListener(resets)
+
+        notifier.publish(config())
+
+        assertTrue(resets.calls.isEmpty())
+        assertEquals(1, executor.size())
+    }
+
+    @Test
+    fun aPublishWithNoListenersStillRemembersTheAnnouncedId() {
+        notifier.publish(config()) // nobody is listening; session-a is announced to no one
+        assertEquals(0, executor.size())
+        val resets = ResetRecorder()
+        notifier.addResetListener(resets)
+
+        notifier.publish(config()) // same session
+        executor.drain()
+
+        assertTrue("a listener that registers later does not see an old session as new", resets.calls.isEmpty())
+    }
+
+    @Test
+    fun aResetListenerThatRegistersLateIsNotReplayedTheCurrentSession() {
+        notifier.add(Recorder())
+        notifier.publish(config())
+        executor.drain()
+
+        val late = ResetRecorder()
+        notifier.addResetListener(late)
+        executor.drain()
+
+        assertTrue(late.calls.isEmpty())
+    }
+
+    @Test
+    fun aListenerThatRegistersLateStillHearsTheNextSession() {
+        notifier.publish(config())
+        val late = ResetRecorder()
+        notifier.addResetListener(late)
+
+        sessionId = "session-b"
+        notifier.publish(config())
+        executor.drain()
+
+        assertEquals(listOf("session-b"), late.calls.map { it.sessionId })
+    }
+
+    @Test
+    fun aThrowingResetListenerDoesNotStopTheOthersOrTheConfigurationListeners() {
+        val before = ResetRecorder()
+        val after = ResetRecorder()
+        val configs = Recorder()
+        notifier.addResetListener(before)
+        notifier.addResetListener(SessionResetListener { _, _ -> throw IllegalStateException("listener bug") })
+        notifier.addResetListener(SessionResetListener { _, _ -> throw NoSuchMethodError("linked against an older agent") })
+        notifier.addResetListener(after)
+        notifier.add(configs)
+
+        notifier.publish(config())
+        executor.drain() // must not throw
+
+        assertEquals(1, before.calls.size)
+        assertEquals(1, after.calls.size)
+        assertEquals(1, configs.calls.size)
+    }
+
+    @Test
+    fun aNullOrEmptySessionIdNeverAnnouncesAndIsNotRecorded() {
+        val resets = ResetRecorder()
+        notifier.addResetListener(resets)
+
+        sessionId = null
+        notifier.publish(config())
+        sessionId = ""
+        notifier.publish(config())
+        executor.drain()
+        assertTrue(resets.calls.isEmpty())
+
+        sessionId = "session-a"
+        notifier.publish(config())
+        executor.drain()
+        assertEquals(listOf("session-a"), resets.calls.map { it.sessionId })
+    }
+
+    @Test
+    fun aSessionIdSourceThatThrowsStillDeliversTheConfiguration() {
+        notifier = SessionReplayConfigNotifier(
+            SessionReplayModeSource { mode },
+            executor,
+            SessionReplaySessionIdSource { throw IllegalStateException("id source bug") },
+        )
+        val resets = ResetRecorder()
+        val configs = Recorder()
+        notifier.addResetListener(resets)
+        notifier.add(configs)
+
+        notifier.publish(config()) // must not throw
+        executor.drain()
+
+        assertTrue(resets.calls.isEmpty())
+        assertEquals(1, configs.calls.size)
+    }
+
+    @Test
+    fun aDisabledConfigurationAnnouncesTheOffMap() {
+        val resets = ResetRecorder()
+        notifier.addResetListener(resets)
+        mode = SessionReplayMode.FULL
+
+        notifier.publish(config(enabled = false))
+        executor.drain()
+
+        assertEquals(
+            mapOf<String, Any>("enabled" to false, "recordingMode" to "off"),
+            resets.calls[0].configuration,
+        )
+    }
+
+    @Test
+    fun resetListenersAreAddedAndRemovedLikeConfigListeners() {
+        val resets = ResetRecorder()
+
+        assertTrue(notifier.addResetListener(resets))
+        assertFalse(notifier.addResetListener(resets))
+        assertFalse(notifier.addResetListener(null))
+        assertFalse(notifier.removeResetListener(null))
+        assertFalse(notifier.removeResetListener(ResetRecorder()))
+
+        notifier.publish(config())
+        assertTrue(notifier.removeResetListener(resets))
+        executor.drain()
+
+        assertTrue("a removed listener is not called even for work already queued", resets.calls.isEmpty())
+    }
+
+    @Test
+    fun theDeliveredResetMapIsUnmodifiable() {
+        val resets = ResetRecorder()
+        notifier.addResetListener(resets)
+
+        notifier.publish(config())
+        executor.drain()
+
+        @Suppress("UNCHECKED_CAST")
+        val delivered = resets.calls[0].configuration as MutableMap<String, Any>
+        assertThrows(UnsupportedOperationException::class.java) { delivered["enabled"] = false }
+    }
+
+    @Test
+    fun resetForgetsResetListenersAndTheAnnouncedId() {
+        val resets = ResetRecorder()
+        notifier.addResetListener(resets)
+        notifier.publish(config())
+        executor.drain()
+
+        notifier.reset()
+        val again = ResetRecorder()
+        notifier.addResetListener(again)
+        notifier.publish(config()) // session-a again, but the notifier forgot it announced it
+        executor.drain()
+
+        assertEquals(1, resets.calls.size)
+        assertEquals(listOf("session-a"), again.calls.map { it.sessionId })
     }
 }

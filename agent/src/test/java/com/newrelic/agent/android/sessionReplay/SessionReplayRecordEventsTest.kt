@@ -149,10 +149,18 @@ class SessionReplayRecordEventsTest {
     }
 
     @Test
-    fun errorModeIsDisabledUntilErrorModeShips() {
+    fun errorModeAcceptsEventsIntoTheWorkingFile() {
         initialize(SessionReplayMode.ERROR)
+        // sets up the file manager; the manager's mode, which the gate reads, stays ERROR
+        SessionReplay.initSessionReplay(SessionReplayMode.FULL)
 
-        assertEquals(Constants.SessionReplay.INGEST_STATUS_DROPPED_DISABLED, SessionReplay.recordSessionReplayEvents("[]"))
+        assertEquals(Constants.SessionReplay.INGEST_STATUS_ACCEPTED, SessionReplay.recordSessionReplayEvents("[]"))
+        assertEquals(
+            Constants.SessionReplay.INGEST_STATUS_ACCEPTED,
+            SessionReplay.recordSessionReplayEvents("""[{"type":4,"timestamp":1}]"""),
+        )
+
+        awaitEventsInFile(1)
     }
 
     @Test

@@ -23,6 +23,9 @@ package com.newrelic.agent.android.sessionReplay
  * Not called when a session ends, when `pauseReplay()` or `recordReplay()` changes nothing, or
  * for an error that changes nothing.
  *
+ * The first configuration of each new session is preceded by a [SessionResetListener] call,
+ * from the same main-thread task. A reconnect within a session only reaches this listener.
+ *
  * Registering works at any time, including before the agent starts. Listeners stay registered
  * across sessions. A listener that registers after something was reported is called once with
  * the latest values.

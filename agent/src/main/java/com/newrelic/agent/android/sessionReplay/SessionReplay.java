@@ -85,7 +85,9 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
             // would read it while this field is initialized, when it is still null. The class name is
             // needed because javac rejects a simple-name reference to a field declared later.
             () -> SessionReplay.isHarvesting.get(),
-            () -> StatsEngine.SUPPORTABILITY.inc(MetricNames.SUPPORTABILITY_SESSION_REPLAY_INGEST_PARSE_FAILED));
+            () -> StatsEngine.SUPPORTABILITY.inc(MetricNames.SUPPORTABILITY_SESSION_REPLAY_INGEST_PARSE_FAILED),
+            // read on the caller's thread to stamp a batch, and on the ingest thread to check the stamp
+            () -> AgentConfiguration.getInstance().getSessionID());
 
     /**
      * True when another SDK captures and encodes the replay and hands the events to
@@ -101,6 +103,16 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
                 && configuration.getApplicationFramework() == ApplicationFramework.Flutter;
     }
 
+    /**
+     * Whether an upload holds the Meta its player needs to start. A native capture writes a Meta
+     * with every full snapshot, so native uploads keep reporting true. Only a Flutter upload, whose
+     * later chunks hold incrementals alone, can lack one.
+     */
+    @VisibleForTesting
+    static boolean hasMeta(JsonArray events) {
+        return !isExternalCaptureSource() || RrwebEvents.containsMeta(events);
+    }
+
     // Process-lifetime: listeners survive deInitialize() and session restarts (NR-645445).
     // The mode source is read under the notifier's lock, so it must not take other locks.
     private static final SessionReplayConfigNotifier configNotifier = new SessionReplayConfigNotifier(
@@ -108,7 +120,9 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
                 SessionReplayMode mode = getCurrentMode();
                 return mode != null ? mode : SessionReplayMode.OFF;
             },
-            SessionReplayConfigNotifier.mainThreadExecutor());
+            SessionReplayConfigNotifier.mainThreadExecutor(),
+            // also read under the notifier's lock: it takes no lock of its own while the id exists
+            () -> AgentConfiguration.getInstance().getSessionID());
 
     // Guards against double-init. initSessionReplay is invoked from both agent boot and
     // onHarvestConnected; without this flag the second call would recreate the processor,
@@ -215,6 +229,8 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
         unregisterCallbacks();
         Harvest.removeHarvestListener(instance);
         stopRecording();
+        // The window belongs to the session that is ending; the next session starts its own, if it needs one
+        stopSlidingWindowTimer();
 
         // Shutdown file manager
         SessionReplayFileManager.shutdown();
@@ -300,6 +316,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
         attributes.put(FIRST_TIMESTAMP, firstTimestamp);
         attributes.put(LAST_TIMESTAMP, lastTimestamp);
         attributes.put(Constants.SessionReplay.IS_FIRST_CHUNK, isFirstChunk);
+        attributes.put(Constants.SessionReplay.HAS_META, hasMeta(jsonArray));
 
         log.info("SessionReplay harvest: " + jsonArray.size() + " events, timestamps [" + firstTimestamp + " - " + lastTimestamp + "], isFirstChunk=" + isFirstChunk);
 
@@ -376,11 +393,15 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
         Harvest.addHarvestListener(instance);
         takeFullSnapshot.set(true); // Force full snapshot when starting recording
 
-        // Start sliding window timer if in ERROR mode
+        // Start sliding window timer if in ERROR mode. Any other mode must not inherit the previous
+        // session's timer: it would keep pruning the new session's working file.
         if (mode == SessionReplayMode.ERROR) {
             startSlidingWindowTimer();
-        } else if (mode == SessionReplayMode.FULL) {
-            persistSrState(true, true);
+        } else {
+            stopSlidingWindowTimer();
+            if (mode == SessionReplayMode.FULL) {
+                persistSrState(true, true);
+            }
         }
 
         if (isExternalCaptureSource()) {
@@ -616,11 +637,21 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      */
     private static void handleSlidingWindowTick() {
         try {
+            // The window only exists in ERROR mode. A tick that was already running when the mode
+            // changed has nothing to prune; the prune task checks again when it runs.
+            if (getCurrentMode() != SessionReplayMode.ERROR) {
+                log.debug("SessionReplay: Sliding window tick skipped, not in ERROR mode");
+                return;
+            }
             log.debug("SessionReplay: Sliding window tick - forcing full snapshot and pruning old data");
             // Force full snapshot for next frame
             setTakeFullSnapshot(true);
-            // Prune events older than 15 seconds
-            SessionReplayFileManager.pruneEventsOlderThan(SLIDING_WINDOW_MS);
+            // Prune events older than 15 seconds. An external source (Flutter) takes its snapshots on
+            // its own clock, so its window is cut at a Meta and not at the exact age.
+            // The prune runs later on the file-write pool, so it re-checks the mode itself: after an
+            // error the buffer has to reach the next harvest whole.
+            SessionReplayFileManager.pruneEventsOlderThan(SLIDING_WINDOW_MS, isExternalCaptureSource(),
+                    () -> getCurrentMode() == SessionReplayMode.ERROR);
         } catch (Exception e) {
             log.error("Error during sliding window tick", e);
         }
@@ -683,7 +714,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
             new SessionReplayOrphanRecoverer(
                     srDir, cfg.getSessionContextStore(),
                     SessionReplayReporter::reportSessionReplayData, cfg.getSessionID(),
-                    cfg.getPayloadTTL())
+                    cfg.getPayloadTTL(), isExternalCaptureSource())
                     .recover();
         } catch (Exception e) {
             log.error("SessionReplay: orphan recovery failed: " + e);
@@ -741,7 +772,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      * plugin, for the agent's next upload.
      * <p>
      * Safe to call from any thread. On the calling thread this only runs the gate
-     * ({@link #getCurrentMode()}: null, OFF and ERROR are disabled, and so is every call when the
+     * ({@link #getCurrentMode()}: null and OFF are disabled, and so is every call when the
      * application framework is not Flutter), and the empty check. There is no size cap and the text is not scanned. The batch is parsed and written on a worker
      * thread. A batch that is not a JSON array of objects is dropped there, with a log line and a supportability metric, and gets no status.
      *
@@ -790,6 +821,30 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      */
     public static void removeConfigListener(@Nullable SessionReplayConfigListener listener) {
         configNotifier.remove(listener);
+    }
+
+    /**
+     * Registers a listener that is called once for each new session, right before the config
+     * listeners hear that session's first configuration. See {@link SessionResetListener} for the
+     * triggers, the threading and the ordering.
+     * <p>
+     * A listener that registers after the current session was announced is not called for it: it
+     * hears the next session. Read {@code NewRelic.getSessionReplayConfiguration()} when starting.
+     *
+     * @param listener the listener; null is ignored, and adding the same instance twice is a no-op
+     */
+    public static void addSessionResetListener(@Nullable SessionResetListener listener) {
+        configNotifier.addResetListener(listener);
+    }
+
+    /**
+     * Unregisters a listener added with {@link #addSessionResetListener}. Unknown or null
+     * listeners are ignored.
+     *
+     * @param listener the listener to remove
+     */
+    public static void removeSessionResetListener(@Nullable SessionResetListener listener) {
+        configNotifier.removeResetListener(listener);
     }
 
     /**

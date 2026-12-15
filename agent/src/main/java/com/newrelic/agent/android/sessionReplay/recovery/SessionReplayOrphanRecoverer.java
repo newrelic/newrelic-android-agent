@@ -13,6 +13,7 @@ import com.google.gson.JsonObject;
 import com.newrelic.agent.android.logging.AgentLog;
 import com.newrelic.agent.android.logging.AgentLogManager;
 import com.newrelic.agent.android.metric.MetricNames;
+import com.newrelic.agent.android.sessionReplay.RrwebEvents;
 import com.newrelic.agent.android.sessioncontext.SessionContextStore;
 import com.newrelic.agent.android.sessioncontext.SessionManifest;
 import com.newrelic.agent.android.stats.StatsEngine;
@@ -49,15 +50,28 @@ public class SessionReplayOrphanRecoverer {
     private final ReplayUploader uploader;
     private final String currentSessionId;
     private final long payloadTtlMs;
+    private final boolean reportMetaPresence;
 
+    /** Native recovery: every recovered upload reports {@code hasMeta=true}, as native always has. */
     public SessionReplayOrphanRecoverer(File srDir, SessionContextStore contextStore,
                                         ReplayUploader uploader, String currentSessionId,
                                         long payloadTtlMs) {
+        this(srDir, contextStore, uploader, currentSessionId, payloadTtlMs, false);
+    }
+
+    /**
+     * @param reportMetaPresence true when another SDK captured the replay (Flutter): a recovered
+     *                           upload then reports {@code hasMeta} from the events it holds
+     */
+    public SessionReplayOrphanRecoverer(File srDir, SessionContextStore contextStore,
+                                        ReplayUploader uploader, String currentSessionId,
+                                        long payloadTtlMs, boolean reportMetaPresence) {
         this.srDir = srDir;
         this.contextStore = contextStore;
         this.uploader = uploader;
         this.currentSessionId = currentSessionId == null ? "" : currentSessionId;
         this.payloadTtlMs = payloadTtlMs;
+        this.reportMetaPresence = reportMetaPresence;
     }
 
     /** Reasons whose buffered replay we want to upload. */
@@ -126,7 +140,8 @@ public class SessionReplayOrphanRecoverer {
         boolean isFirstChunk = manifest == null || manifest.getIsFirstChunk() == null
                 || Boolean.TRUE.equals(manifest.getIsFirstChunk());
 
-        Map<String, Object> attrs = buildRecoveredAttributes(sessionId, bounds, isFirstChunk);
+        boolean hasMeta = !reportMetaPresence || RrwebEvents.containsMeta(events);
+        Map<String, Object> attrs = buildRecoveredAttributes(sessionId, bounds, isFirstChunk, hasMeta);
 
         // Fire-and-forget direct report (not OfflineStorage-gated). Submitted → orphan removed;
         // when OfflineStorage is enabled the reporter itself re-caches on a failed send.
@@ -140,7 +155,8 @@ public class SessionReplayOrphanRecoverer {
         }
     }
 
-    private Map<String, Object> buildRecoveredAttributes(String sessionId, long[] bounds, boolean isFirstChunk) {
+    private Map<String, Object> buildRecoveredAttributes(String sessionId, long[] bounds, boolean isFirstChunk,
+                                                         boolean hasMeta) {
         Map<String, Object> attrs = new LinkedHashMap<>();
         // Keys consumed by SessionReplaySender: timestamps, first-chunk, has-meta, and the
         // prior session's id (sender overrides sessionId from this map) so the replay is
@@ -148,7 +164,7 @@ public class SessionReplayOrphanRecoverer {
         attrs.put(Constants.SessionReplay.FIRST_TIMESTAMP, bounds[0]);
         attrs.put(Constants.SessionReplay.LAST_TIMESTAMP, bounds[1]);
         attrs.put(Constants.SessionReplay.IS_FIRST_CHUNK, isFirstChunk);
-        attrs.put(Constants.SessionReplay.HAS_META, "true");
+        attrs.put(Constants.SessionReplay.HAS_META, hasMeta);
         attrs.put(Constants.SessionReplay.SESSION_ID, sessionId);
         return attrs;
     }

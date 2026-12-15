@@ -11,6 +11,7 @@ import com.newrelic.agent.android.AgentConfiguration;
 import com.newrelic.agent.android.SpyContext;
 import com.newrelic.agent.android.sessioncontext.FileSessionContextStore;
 import com.newrelic.agent.android.sessioncontext.SessionContextStore;
+import com.newrelic.agent.android.util.Constants;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -48,6 +49,16 @@ public class SessionReplayOrphanRecovererTest {
         File f = new File(srDir, "sessionReplaydata" + sessionId + ".tmp");
         try (FileWriter w = new FileWriter(f)) {
             w.write("{\"type\":2,\"timestamp\":1000}\n{\"type\":3,\"timestamp\":2000}\n");
+        }
+        return f;
+    }
+
+    private File writeOrphanLines(String sessionId, String... lines) throws Exception {
+        File f = new File(srDir, "sessionReplaydata" + sessionId + ".tmp");
+        try (FileWriter w = new FileWriter(f)) {
+            for (String line : lines) {
+                w.write(line + "\n");
+            }
         }
         return f;
     }
@@ -122,5 +133,41 @@ public class SessionReplayOrphanRecovererTest {
         Assert.assertEquals(1, uploader.uploads.size());
         Assert.assertTrue("orphan retained for retry when the report was not submitted",
                 new File(srDir, "sessionReplaydataS_DEAD.tmp").exists());
+    }
+
+    @Test
+    public void flutterOrphanWithoutAMetaUploadsHasMetaFalse() throws Exception {
+        writeOrphanLines("S_DEAD", "{\"type\":3,\"timestamp\":1000}", "{\"type\":3,\"timestamp\":2000}");
+        ctxStore.updateExitReason("S_DEAD", ApplicationExitInfo.REASON_ANR);
+
+        new SessionReplayOrphanRecoverer(srDir, ctxStore, uploader, "S_CURRENT", 86_400_000L, true)
+                .recover();
+
+        Assert.assertEquals(1, uploader.uploads.size());
+        Assert.assertEquals(Boolean.FALSE, uploader.uploads.get(0).get(Constants.SessionReplay.HAS_META));
+    }
+
+    @Test
+    public void flutterOrphanWithAMetaUploadsHasMetaTrue() throws Exception {
+        writeOrphanLines("S_DEAD", "{\"type\":4,\"timestamp\":1000}", "{\"type\":2,\"timestamp\":1001}");
+        ctxStore.updateExitReason("S_DEAD", ApplicationExitInfo.REASON_ANR);
+
+        new SessionReplayOrphanRecoverer(srDir, ctxStore, uploader, "S_CURRENT", 86_400_000L, true)
+                .recover();
+
+        Assert.assertEquals(1, uploader.uploads.size());
+        Assert.assertEquals(Boolean.TRUE, uploader.uploads.get(0).get(Constants.SessionReplay.HAS_META));
+    }
+
+    @Test
+    public void nativeOrphanKeepsHasMetaTrueWhateverItHolds() throws Exception {
+        writeOrphan("S_DEAD"); // no Meta in the events
+        ctxStore.updateExitReason("S_DEAD", ApplicationExitInfo.REASON_ANR);
+
+        new SessionReplayOrphanRecoverer(srDir, ctxStore, uploader, "S_CURRENT", 86_400_000L)
+                .recover();
+
+        Assert.assertEquals(1, uploader.uploads.size());
+        Assert.assertEquals(Boolean.TRUE, uploader.uploads.get(0).get(Constants.SessionReplay.HAS_META));
     }
 }
