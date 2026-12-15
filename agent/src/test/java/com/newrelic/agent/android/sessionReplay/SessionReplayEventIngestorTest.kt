@@ -75,12 +75,22 @@ class SessionReplayEventIngestorTest {
     // ---- gate ----
 
     @Test
-    fun gate_nullOffAndErrorModesAreDisabled() {
-        for (closed in listOf(null, SessionReplayMode.OFF, SessionReplayMode.ERROR)) {
+    fun gate_nullAndOffModesAreDisabled() {
+        for (closed in listOf(null, SessionReplayMode.OFF)) {
             mode = closed
             assertEquals("mode=$closed", Constants.SessionReplay.INGEST_STATUS_DROPPED_DISABLED, ingestor.record("[]"))
         }
         assertEquals("nothing is queued for a disabled gate", 0, executor.size())
+    }
+
+    @Test
+    fun gate_errorModeIsAcceptedAndWrittenToTheSink() {
+        mode = SessionReplayMode.ERROR
+
+        assertEquals(Constants.SessionReplay.INGEST_STATUS_ACCEPTED, ingestor.record("""[{"type":4,"timestamp":1}]"""))
+        executor.drain()
+
+        assertEquals(listOf(listOf("""{"type":4,"timestamp":1}""")), sink.appended)
     }
 
     @Test

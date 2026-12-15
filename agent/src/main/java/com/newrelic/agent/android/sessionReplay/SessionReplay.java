@@ -229,6 +229,8 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
         unregisterCallbacks();
         Harvest.removeHarvestListener(instance);
         stopRecording();
+        // The window belongs to the session that is ending; the next session starts its own, if it needs one
+        stopSlidingWindowTimer();
 
         // Shutdown file manager
         SessionReplayFileManager.shutdown();
@@ -391,11 +393,15 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
         Harvest.addHarvestListener(instance);
         takeFullSnapshot.set(true); // Force full snapshot when starting recording
 
-        // Start sliding window timer if in ERROR mode
+        // Start sliding window timer if in ERROR mode. Any other mode must not inherit the previous
+        // session's timer: it would keep pruning the new session's working file.
         if (mode == SessionReplayMode.ERROR) {
             startSlidingWindowTimer();
-        } else if (mode == SessionReplayMode.FULL) {
-            persistSrState(true, true);
+        } else {
+            stopSlidingWindowTimer();
+            if (mode == SessionReplayMode.FULL) {
+                persistSrState(true, true);
+            }
         }
 
         if (isExternalCaptureSource()) {
@@ -631,11 +637,21 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      */
     private static void handleSlidingWindowTick() {
         try {
+            // The window only exists in ERROR mode. A tick that was already running when the mode
+            // changed has nothing to prune; the prune task checks again when it runs.
+            if (getCurrentMode() != SessionReplayMode.ERROR) {
+                log.debug("SessionReplay: Sliding window tick skipped, not in ERROR mode");
+                return;
+            }
             log.debug("SessionReplay: Sliding window tick - forcing full snapshot and pruning old data");
             // Force full snapshot for next frame
             setTakeFullSnapshot(true);
-            // Prune events older than 15 seconds
-            SessionReplayFileManager.pruneEventsOlderThan(SLIDING_WINDOW_MS);
+            // Prune events older than 15 seconds. An external source (Flutter) takes its snapshots on
+            // its own clock, so its window is cut at a Meta and not at the exact age.
+            // The prune runs later on the file-write pool, so it re-checks the mode itself: after an
+            // error the buffer has to reach the next harvest whole.
+            SessionReplayFileManager.pruneEventsOlderThan(SLIDING_WINDOW_MS, isExternalCaptureSource(),
+                    () -> getCurrentMode() == SessionReplayMode.ERROR);
         } catch (Exception e) {
             log.error("Error during sliding window tick", e);
         }
@@ -756,7 +772,7 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      * plugin, for the agent's next upload.
      * <p>
      * Safe to call from any thread. On the calling thread this only runs the gate
-     * ({@link #getCurrentMode()}: null, OFF and ERROR are disabled, and so is every call when the
+     * ({@link #getCurrentMode()}: null and OFF are disabled, and so is every call when the
      * application framework is not Flutter), and the empty check. There is no size cap and the text is not scanned. The batch is parsed and written on a worker
      * thread. A batch that is not a JSON array of objects is dropped there, with a log line and a supportability metric, and gets no status.
      *
