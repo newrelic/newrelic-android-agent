@@ -49,6 +49,8 @@ public class TransactionState {
     private String contentType;
     private TransactionData transactionData;
     private TraceContext trace;
+    // Set by an async callback wrapper: the trace stays in flight past end() until the app's callback returns
+    private volatile boolean holdInFlightTrace = false;
 
     private Map<String, String> params;
 
@@ -80,6 +82,31 @@ public class TransactionState {
         } else {
             releaseInFlightTrace(traceContext, this.trace);
             log.debug("setCatPayload(...) called on TransactionState in " + state.toString() + " state");
+        }
+    }
+
+    /**
+     * Keeps this request's trace in flight when the transaction ends, so log records written while
+     * the app processes the response still carry its trace.id and span.id. The caller must follow
+     * with {@link #releaseHeldInFlightTrace()} once the app's response handling returns.
+     */
+    public void holdInFlightTrace() {
+        holdInFlightTrace = true;
+    }
+
+    /**
+     * Ends the hold taken by {@link #holdInFlightTrace()}: the app has finished with the response,
+     * so the trace is no longer in flight. Safe to call when no hold was taken.
+     */
+    public void releaseHeldInFlightTrace() {
+        holdInFlightTrace = false;
+        endInFlightTrace();
+    }
+
+    private void endInFlightTrace() {
+        final TraceContext traceContext = trace;
+        if (traceContext != null) {
+            InFlightTraces.getInstance().traceFinished(traceContext.getTraceId());
         }
     }
 
@@ -225,9 +252,10 @@ public class TransactionState {
             endTime = System.currentTimeMillis();
             TraceMachine.exitMethod();
 
-            // The request is no longer in flight: log records written from here on don't carry its trace
-            if (trace != null) {
-                InFlightTraces.getInstance().traceFinished(trace.getTraceId());
+            // The request is no longer in flight: log records written from here on don't carry its
+            // trace. Unless a callback holds it, to be released when the app is done with the response.
+            if (!holdInFlightTrace) {
+                endInFlightTrace();
             }
         }
         return toTransactionData();

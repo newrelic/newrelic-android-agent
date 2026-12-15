@@ -90,6 +90,43 @@ public class TransactionStateTest {
     }
 
     @Test
+    public void endLeavesTheTraceInFlightWhileItIsHeld() throws Exception {
+        FeatureFlag.enableFeature(FeatureFlag.DistributedTracing);
+        InFlightTraces.getInstance().reset();
+
+        final TraceContext traceContext = DistributedTracing.getInstance().startTrace(transactionState);
+        transactionState.setTrace(traceContext);
+
+        transactionState.holdInFlightTrace();
+        transactionState.end();
+
+        Assert.assertTrue(transactionState.isComplete());
+        Assert.assertEquals(traceContext.getTraceId(),
+                InFlightTraces.getInstance().currentTraceAttributes().get(DistributedTracing.NR_TRACE_ID_ATTRIBUTE));
+    }
+
+    @Test
+    public void releasingTheHoldEndsTheTraceAfterTheTransactionEnded() throws Exception {
+        FeatureFlag.enableFeature(FeatureFlag.DistributedTracing);
+        InFlightTraces.getInstance().reset();
+
+        transactionState.setTrace(DistributedTracing.getInstance().startTrace(transactionState));
+        transactionState.holdInFlightTrace();
+        transactionState.end();
+
+        transactionState.releaseHeldInFlightTrace();
+
+        Assert.assertNull(InFlightTraces.getInstance().currentTraceAttributes());
+    }
+
+    @Test
+    public void releasingWithoutAHoldOrATraceDoesNotThrow() throws Exception {
+        Assert.assertNull(transactionState.getTrace());
+        transactionState.releaseHeldInFlightTrace();
+        transactionState.releaseHeldInFlightTrace();
+    }
+
+    @Test
     public void endWithoutATraceDoesNotThrow() throws Exception {
         Assert.assertNull(transactionState.getTrace());
         transactionState.end();
