@@ -343,6 +343,4 @@ public class AgentConfigurationTest {
         Assert.assertEquals(ApplicationFramework.Native, configuration.getApplicationFramework());
         Assert.assertFalse(configuration.isApplicationFrameworkExplicit());
     }
-
-
 }

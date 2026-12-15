@@ -1884,7 +1884,6 @@ public class NewRelicTest {
             AgentLog mockLog = Mockito.mock(AgentLog.class);
             AgentLogManager.setAgentLog(mockLog);
             String defaultHost = agentConfiguration.getCollectorHost();
-
             ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
 
             nrInstance.usingCollectorAddress(address);
