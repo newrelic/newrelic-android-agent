@@ -8,7 +8,6 @@ package com.newrelic.agent.android;
 
 import android.content.Context;
 import android.text.TextUtils;
-
 import com.newrelic.agent.android.agentdata.AgentDataController;
 import com.newrelic.agent.android.analytics.AnalyticsAttribute;
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
@@ -45,8 +44,11 @@ import com.newrelic.agent.android.util.OfflineStorage;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -89,7 +91,11 @@ public final class NewRelic {
     public NewRelic usingCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCollectorAddress"));
-
+        if (TextUtils.isEmpty(address)) {
+            log.warn("usingCollectorAddress was given an EMPTY value for the address");
+            return this;
+        }
+        warnIfCustomHost(address, "usingCollectorAddress");
         agentConfiguration.setCollectorHost(address);
         return this;
     }
@@ -97,9 +103,39 @@ public final class NewRelic {
     public NewRelic usingCrashCollectorAddress(String address) {
         StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
                 .replace(MetricNames.TAG_NAME, "usingCrashCollectorAddress"));
-
+        if (TextUtils.isEmpty(address)) {
+            log.warn("usingCrashCollectorAddress was given an EMPTY value for the address");
+            return this;
+        }
+        warnIfCustomHost(address, "usingCrashCollectorAddress");
         agentConfiguration.setCrashCollectorHost(address);
         return this;
+    }
+
+    static boolean isCustomCollectorHost(String address) {
+        if (address == null || address.isEmpty()) {
+            return false;
+        }
+        String lower = address.toLowerCase(Locale.ROOT);
+        return !lower.endsWith(".newrelic.com") && !lower.endsWith(".nr-data.net");
+    }
+
+    private static void warnIfCustomHost(String address, String apiName) {
+        String validAddress = toHost(address);
+        if (NewRelic.isCustomCollectorHost(validAddress)) {
+            log.warn(apiName + ": non-default collector address configured: " + validAddress);
+            StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                    .replace(MetricNames.TAG_NAME, apiName + "/Custom"));
+        }
+    }
+
+    private static String toHost(String address) {
+        try {
+            String hostname = new URI("//" + address).getHost();
+            return hostname != null ? hostname : address;
+        } catch (URISyntaxException ignored) {
+            return address;
+        }
     }
 
     /**
