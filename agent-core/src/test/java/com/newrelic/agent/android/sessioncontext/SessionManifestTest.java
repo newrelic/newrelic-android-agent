@@ -72,6 +72,26 @@ public class SessionManifestTest {
     }
 
     @Test
+    public void roundTripsAppVersionOutsideTheAttributes() {
+        SessionManifest m = new SessionManifest(
+                SessionManifest.CURRENT_SCHEMA_VERSION, "S_A", 1234, 10L, 20L,
+                new java.util.HashSet<>(), null, null, null, "2.0");
+        SessionManifest restored = SessionManifest.fromJson(m.toJson());
+
+        Assert.assertEquals("2.0", restored.getAppVersion());
+        // Internal field: must NOT leak into the attribute object that events send.
+        Assert.assertFalse(m.toJson().getAsJsonObject("attributes").has("appVersion"));
+    }
+
+    @Test
+    public void manifestWithoutAppVersionDeserializesToNull() {
+        SessionManifest m = new SessionManifest("S_A", 1234, 10L, 20L, new java.util.HashSet<>());
+
+        Assert.assertNull(m.getAppVersion());
+        Assert.assertNull(SessionManifest.fromJson(m.toJson()).getAppVersion());
+    }
+
+    @Test
     public void roundTripsInternalSrAndExitFields() {
         SessionManifest m = new SessionManifest(
                 SessionManifest.CURRENT_SCHEMA_VERSION, "S_A", 1234, 10L, 20L,

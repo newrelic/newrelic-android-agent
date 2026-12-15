@@ -13,11 +13,13 @@ permissions:
 jobs:
   assemble_project:
     name: Assemble project
+    # a failed or cancelled release run must not publish
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Setup JDK 17
-      uses: actions/setup-java@v3
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
           java-version: '17'
           distribution: 'temurin'
@@ -28,11 +30,13 @@ jobs:
   publish_release:
       name: Publish artifacts
       needs: [assemble_project]
+      if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+      environment: gradle-plugin-portal
       runs-on: ubuntu-latest
       steps:
-        - uses: actions/checkout@v3
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         - name: Setup JDK 17
-          uses: actions/setup-java@v3
+          uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
           with:
             java-version: '17'
             distribution: 'temurin'

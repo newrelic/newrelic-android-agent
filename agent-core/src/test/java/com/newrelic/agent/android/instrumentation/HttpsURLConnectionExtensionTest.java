@@ -22,6 +22,10 @@ import java.util.Map;
 
 import javax.net.ssl.HttpsURLConnection;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 public class HttpsURLConnectionExtensionTest {
 
     final String requestUrl = "https://httpbin.org/status/418";
@@ -106,5 +110,43 @@ public class HttpsURLConnectionExtensionTest {
 
         HttpHeaders.getInstance().addHttpHeaderAsAttribute(headerName);
 
+    }
+
+    @Test
+    public void setFixedLengthStreamingModeLongShouldBeForwardedToWrappedConnection() throws Exception {
+        final HttpsURLConnection mockConnection = mockConnection();
+        final HttpsURLConnectionExtension instrumentedConnection = new HttpsURLConnectionExtension(mockConnection);
+
+        // larger than Integer.MAX_VALUE, so it can only be expressed through the long overload
+        final long contentLength = Integer.MAX_VALUE + 1024L;
+        instrumentedConnection.setFixedLengthStreamingMode(contentLength);
+
+        verify(mockConnection).setFixedLengthStreamingMode(contentLength);
+    }
+
+    @Test
+    public void setFixedLengthStreamingModeIntShouldBeForwardedToWrappedConnection() throws Exception {
+        final HttpsURLConnection mockConnection = mockConnection();
+        final HttpsURLConnectionExtension instrumentedConnection = new HttpsURLConnectionExtension(mockConnection);
+
+        instrumentedConnection.setFixedLengthStreamingMode(1234);
+
+        verify(mockConnection).setFixedLengthStreamingMode(1234);
+    }
+
+    @Test
+    public void setChunkedStreamingModeShouldBeForwardedToWrappedConnection() throws Exception {
+        final HttpsURLConnection mockConnection = mockConnection();
+        final HttpsURLConnectionExtension instrumentedConnection = new HttpsURLConnectionExtension(mockConnection);
+
+        instrumentedConnection.setChunkedStreamingMode(4096);
+
+        verify(mockConnection).setChunkedStreamingMode(4096);
+    }
+
+    private HttpsURLConnection mockConnection() throws Exception {
+        final HttpsURLConnection mockConnection = mock(HttpsURLConnection.class);
+        when(mockConnection.getURL()).thenReturn(new URL(requestUrl));
+        return mockConnection;
     }
 }

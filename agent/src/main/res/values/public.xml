@@ -2,4 +2,6 @@
 <resources>
     <public name="newrelic_privacy" type="id"/>
     <item name="newrelic_privacy" type="id" format="string"/>
+    <!-- Internal: cascade state written by the agent. Intentionally not <public>. -->
+    <item name="newrelic_privacy_inherited" type="id" format="string"/>
 </resources>

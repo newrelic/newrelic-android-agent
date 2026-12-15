@@ -4,6 +4,7 @@
  */
 package com.newrelic.agent.android.sessioncontext;
 
+import com.newrelic.agent.android.Agent;
 import com.newrelic.agent.android.AgentConfiguration;
 import com.newrelic.agent.android.harvest.DataToken;
 import com.newrelic.agent.android.harvest.Harvest;
@@ -69,6 +70,7 @@ public class SessionContextManagerTest {
     @After
     public void tearDown() {
         AgentConfiguration.getInstance().setSessionContextStore(null);
+        Harvest.getHarvestConfiguration().setData_token(new DataToken(1, 2).asIntArray());
     }
 
     @Test
@@ -79,6 +81,18 @@ public class SessionContextManagerTest {
         SessionManifest manifest = store.get(sessionId);
         Assert.assertNotNull(manifest);
         Assert.assertEquals(sessionId, manifest.getSessionId());
+    }
+
+    @Test
+    public void snapshotRecordsTheAppVersionAndAgentId() {
+        // getDataToken() returns a copy, so the token has to be set through the configuration
+        Harvest.getHarvestConfiguration().setData_token(new DataToken(1, 8765).asIntArray());
+
+        new SessionContextManager().snapshotCurrentSessionContext();
+
+        SessionManifest manifest = store.get(AgentConfiguration.getInstance().getSessionID());
+        Assert.assertEquals(Agent.getApplicationInformation().getAppVersion(), manifest.getAppVersion());
+        Assert.assertEquals(8765, manifest.getRealAgentId());
     }
 
     @Test

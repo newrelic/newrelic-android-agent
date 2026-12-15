@@ -180,4 +180,25 @@ public class FileSessionContextStoreTest {
         Assert.assertEquals(Boolean.TRUE, m.getReachedFullMode());
         Assert.assertEquals(1, m.getAttributes().size());
     }
+
+    @Test
+    public void appVersionSurvivesTheSessionReplayAndExitReasonUpdaters() {
+        store.upsert(new SessionManifest(SessionManifest.CURRENT_SCHEMA_VERSION, "S_A", 9, 1L, 2L,
+                attrs("k", "v"), null, null, null, "2.0"));
+
+        store.updateSessionReplayState("S_A", true, true);
+        Assert.assertEquals("2.0", store.get("S_A").getAppVersion());
+
+        store.updateExitReason("S_A", 6);
+        Assert.assertEquals("2.0", store.get("S_A").getAppVersion());
+    }
+
+    @Test
+    public void upsertWithoutAppVersionKeepsTheRecordedOne() {
+        store.upsert(new SessionManifest(SessionManifest.CURRENT_SCHEMA_VERSION, "S_A", 9, 1L, 2L,
+                attrs("k", "v"), null, null, null, "2.0"));
+        store.upsert(new SessionManifest("S_A", 9, 1L, 3L, attrs("k", "v2")));
+
+        Assert.assertEquals("2.0", store.get("S_A").getAppVersion());
+    }
 }

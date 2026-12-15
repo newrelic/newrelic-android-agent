@@ -51,8 +51,15 @@ public class MeasurementEngine {
         // the pool directly, so postponing its addition to the instance should be safe.
 
         runOnBackgroundThread(() -> {
-            activity.setMeasurementPool(measurementPool);
-            rootMeasurementPool.addMeasurementConsumer(measurementPool);
+            // endActivity() may already have run: a pool registered after that is never unregistered,
+            // and would retain every measurement the agent produces for the life of the process.
+            // Registration and end share the activity's lock so exactly one of them goes first.
+            synchronized (activity) {
+                if (!activity.isFinished()) {
+                    activity.setMeasurementPool(measurementPool);
+                    rootMeasurementPool.addMeasurementConsumer(measurementPool);
+                }
+            }
         });
 
         activities.put(activityName, activity);
@@ -96,10 +103,19 @@ public class MeasurementEngine {
      * @param activity The {@code MeasuredActivity} to end.
      */
     public void endActivity(MeasuredActivity activity) {
-        // Will block on lock contention
-        rootMeasurementPool.removeMeasurementConsumer(activity.getMeasurementPool());
-        activities.remove(activity.getName());
-        activity.finish();
+        // Shares the activity's lock with the background registration in startActivity():
+        // either the pool is registered and removed here, or it was never registered and the
+        // registration is skipped once the activity is finished.
+        synchronized (activity) {
+            final MeasurementPool measurementPool = activity.getMeasurementPool();
+
+            if (measurementPool != null) {
+                // Will block on lock contention
+                rootMeasurementPool.removeMeasurementConsumer(measurementPool);
+            }
+            activities.remove(activity.getName());
+            activity.finish();
+        }
     }
 
     /**
