@@ -815,6 +815,50 @@ public class AnalyticsControllerImpl extends HarvestAdapter implements Analytics
     }
 
     /**
+     * Record a MobileView event (one per screen visit). Agent-owned: not reachable from recordCustomEvent.
+     *
+     * @param eventAttributes MobileView attributes, per IDD 5.3
+     * @return True if added to event pool
+     */
+    public boolean recordMobileViewEvent(Map<String, Object> eventAttributes) {
+        return recordViewEvent(AnalyticsEventCategory.MobileView, AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW, eventAttributes);
+    }
+
+    /**
+     * Record a MobileViewTiming event. Agent-owned: not reachable from recordCustomEvent.
+     *
+     * @param eventAttributes MobileViewTiming attributes, per IDD 5.8
+     * @return True if added to event pool
+     */
+    public boolean recordMobileViewTimingEvent(Map<String, Object> eventAttributes) {
+        return recordViewEvent(AnalyticsEventCategory.MobileViewTiming, AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW_TIMING, eventAttributes);
+    }
+
+    private boolean recordViewEvent(AnalyticsEventCategory category, String eventType, Map<String, Object> eventAttributes) {
+        try {
+            // Goal 5: with both Mobile Views flags off, nothing is recorded
+            if (!FeatureFlag.featureEnabled(FeatureFlag.AutomaticMobileViews)
+                    && !FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews)) {
+                return false;
+            }
+
+            log.audit("AnalyticsControllerImpl.record" + eventType + "(" + eventAttributes + ")");
+
+            if (!isInitializedAndEnabled()) {
+                return false;
+            }
+
+            Set<AnalyticsAttribute> attributes = new HashSet<>(validator.toValidatedAnalyticsAttributes(eventAttributes));
+
+            return addEvent(AnalyticsEvent.EVENT_NAME_IS_TYPE, category, eventType, attributes);
+        } catch (Exception e) {
+            log.error(String.format("Error occurred while recording %s event: ", eventType), e);
+        }
+
+        return false;
+    }
+
+    /**
      * API: Record MobileBreadcrumb from passed name and attributes
      *
      * @param name

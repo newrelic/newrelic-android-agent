@@ -77,6 +77,24 @@ public class FeatureFlagTest {
         Assert.assertFalse("FedRamp is disabled by default", FeatureFlag.featureEnabled(FedRampEnabled));
         Assert.assertFalse("OfflineStorage is disabled by default", FeatureFlag.featureEnabled(OfflineStorage));
         Assert.assertFalse("BackgroundReporting is disabled by default", FeatureFlag.featureEnabled(BackgroundReporting));
+        Assert.assertFalse("AutomaticMobileViews is disabled by default", FeatureFlag.featureEnabled(FeatureFlag.AutomaticMobileViews));
+        Assert.assertFalse("ManualMobileViews is disabled by default", FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews));
+    }
+
+    @Test
+    public void mobileViewFlagsAreIndependent() throws Exception {
+        FeatureFlag.enableFeature(FeatureFlag.AutomaticMobileViews);
+        Assert.assertTrue(FeatureFlag.featureEnabled(FeatureFlag.AutomaticMobileViews));
+        Assert.assertFalse(FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews));
+
+        FeatureFlag.disableFeature(FeatureFlag.AutomaticMobileViews);
+        FeatureFlag.enableFeature(FeatureFlag.ManualMobileViews);
+        Assert.assertTrue(FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews));
+        Assert.assertFalse(FeatureFlag.featureEnabled(FeatureFlag.AutomaticMobileViews));
+
+        FeatureFlag.resetFeatures();
+        Assert.assertFalse(FeatureFlag.featureEnabled(FeatureFlag.AutomaticMobileViews));
+        Assert.assertFalse(FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews));
     }
 
     @Test
