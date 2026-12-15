@@ -9,6 +9,7 @@ import com.newrelic.agent.android.AgentConfiguration;
 import com.newrelic.agent.android.FeatureFlag;
 import com.newrelic.agent.android.logging.AgentLogManager;
 import com.newrelic.agent.android.logging.ConsoleAgentLog;
+import com.newrelic.agent.android.mobileview.MobileViewEventFacade;
 import com.newrelic.agent.android.test.stub.StubAgentImpl;
 import com.newrelic.agent.android.test.stub.StubAnalyticsAttributeStore;
 
@@ -85,7 +86,7 @@ public class MobileViewEventTests {
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_MS_ATTRIBUTE, 538.18);
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIME_VISIBLE_MS_ATTRIBUTE, 12747.19);
 
-        Assert.assertTrue(controller.recordMobileViewEvent(attrs));
+        Assert.assertTrue(MobileViewEventFacade.recordMobileView(attrs));
 
         AnalyticsEvent event = controller.getEventManager().getQueuedEvents().iterator().next();
         Collection<AnalyticsAttribute> set = event.getAttributeSet();
@@ -102,7 +103,7 @@ public class MobileViewEventTests {
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIMING_NAME_ATTRIBUTE, "timeToInitialDisplay");
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_TIMING_DURATION_MS_ATTRIBUTE, 538.18);
 
-        Assert.assertTrue(controller.recordMobileViewTimingEvent(attrs));
+        Assert.assertTrue(MobileViewEventFacade.recordMobileViewTiming(attrs));
 
         AnalyticsEvent event = controller.getEventManager().getQueuedEvents().iterator().next();
         Assert.assertEquals(AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW_TIMING, event.getEventType());
@@ -116,8 +117,8 @@ public class MobileViewEventTests {
         Map<String, Object> attrs = new HashMap<>();
         attrs.put(AnalyticsAttribute.MOBILE_VIEW_NAME_ATTRIBUTE, "Home");
 
-        Assert.assertFalse(controller.recordMobileViewEvent(attrs));
-        Assert.assertFalse(controller.recordMobileViewTimingEvent(attrs));
+        Assert.assertFalse(MobileViewEventFacade.recordMobileView(attrs));
+        Assert.assertFalse(MobileViewEventFacade.recordMobileViewTiming(attrs));
         Assert.assertTrue(controller.getEventManager().getQueuedEvents().isEmpty());
     }
 
@@ -128,8 +129,8 @@ public class MobileViewEventTests {
 
         FeatureFlag.resetFeatures();
         FeatureFlag.enableFeature(FeatureFlag.ManualMobileViews);
-        Assert.assertTrue(controller.recordMobileViewEvent(attrs));
-        Assert.assertTrue(controller.recordMobileViewTimingEvent(attrs));
+        Assert.assertTrue(MobileViewEventFacade.recordMobileView(attrs));
+        Assert.assertTrue(MobileViewEventFacade.recordMobileViewTiming(attrs));
     }
 
     @Test
@@ -153,5 +154,11 @@ public class MobileViewEventTests {
         Assert.assertEquals(AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW, restored.getEventType());
         Assert.assertEquals(AnalyticsEventCategory.MobileView, restored.getCategory());
         Assert.assertEquals("Home", getAttributeByName(restored.getAttributeSet(), AnalyticsAttribute.MOBILE_VIEW_NAME_ATTRIBUTE).getStringValue());
+    }
+
+    @Test
+    public void theAgentsOwnViewEventsAreValidDespiteTheirTypesBeingReserved() {
+        Assert.assertTrue(new MobileViewEvent(AnalyticsEvent.EVENT_NAME_IS_TYPE, new HashSet<AnalyticsAttribute>()).isValid());
+        Assert.assertTrue(new MobileViewTimingEvent(AnalyticsEvent.EVENT_NAME_IS_TYPE, new HashSet<AnalyticsAttribute>()).isValid());
     }
 }

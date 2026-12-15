@@ -12,4 +12,11 @@ public class MobileViewTimingEvent extends AnalyticsEvent {
     public MobileViewTimingEvent(String name, Set<AnalyticsAttribute> attributeSet) {
         super(name, AnalyticsEventCategory.MobileViewTiming, AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW_TIMING, attributeSet);
     }
+
+    // A reserved event type: the base check would reject the agent's own event. The event is
+    // nameless (the type identifies it), so only the type is validated.
+    @Override
+    public boolean isValid() {
+        return validator.isValidEventType(eventType);
+    }
 }
