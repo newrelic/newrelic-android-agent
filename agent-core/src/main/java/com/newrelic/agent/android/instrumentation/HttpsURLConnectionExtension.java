@@ -286,6 +286,16 @@ public class HttpsURLConnectionExtension extends HttpsURLConnection {
         impl.setFixedLengthStreamingMode(contentLength);
     }
 
+    //
+    // The long overload is not routed through the int one by HttpURLConnection. If it isn't
+    // forwarded, the wrapped connection never enters fixed-length streaming mode and buffers
+    // the whole request body in memory.
+    //
+    @Override
+    public void setFixedLengthStreamingMode(long contentLength) {
+        impl.setFixedLengthStreamingMode(contentLength);
+    }
+
     @Override
     public void setInstanceFollowRedirects(boolean followRedirects) {
         impl.setInstanceFollowRedirects(followRedirects);
