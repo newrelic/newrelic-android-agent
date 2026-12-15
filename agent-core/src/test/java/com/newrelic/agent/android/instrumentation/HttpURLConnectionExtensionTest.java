@@ -48,6 +48,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class HttpURLConnectionExtensionTest {
@@ -481,6 +482,44 @@ public class HttpURLConnectionExtensionTest {
         HttpTransaction transaction = transactions.getHttpTransactions().iterator().next();
 
         assertTrue(transaction.getParams().containsKey(headerName));
+    }
+
+    @Test
+    public void setFixedLengthStreamingModeLongShouldBeForwardedToWrappedConnection() throws Exception {
+        final HttpURLConnection mockConnection = mockConnection();
+        final HttpURLConnectionExtension instrumentedConnection = new HttpURLConnectionExtension(mockConnection);
+
+        // larger than Integer.MAX_VALUE, so it can only be expressed through the long overload
+        final long contentLength = Integer.MAX_VALUE + 1024L;
+        instrumentedConnection.setFixedLengthStreamingMode(contentLength);
+
+        verify(mockConnection).setFixedLengthStreamingMode(contentLength);
+    }
+
+    @Test
+    public void setFixedLengthStreamingModeIntShouldBeForwardedToWrappedConnection() throws Exception {
+        final HttpURLConnection mockConnection = mockConnection();
+        final HttpURLConnectionExtension instrumentedConnection = new HttpURLConnectionExtension(mockConnection);
+
+        instrumentedConnection.setFixedLengthStreamingMode(1234);
+
+        verify(mockConnection).setFixedLengthStreamingMode(1234);
+    }
+
+    @Test
+    public void setChunkedStreamingModeShouldBeForwardedToWrappedConnection() throws Exception {
+        final HttpURLConnection mockConnection = mockConnection();
+        final HttpURLConnectionExtension instrumentedConnection = new HttpURLConnectionExtension(mockConnection);
+
+        instrumentedConnection.setChunkedStreamingMode(4096);
+
+        verify(mockConnection).setChunkedStreamingMode(4096);
+    }
+
+    private HttpURLConnection mockConnection() throws Exception {
+        final HttpURLConnection mockConnection = mock(HttpURLConnection.class);
+        when(mockConnection.getURL()).thenReturn(new URL("http://www.foo.com"));
+        return mockConnection;
     }
 
     private class TestHarvest extends Harvest {
