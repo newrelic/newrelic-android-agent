@@ -135,11 +135,17 @@ dependencies {
     compileOnly newrelic.deps.ndk
 
     compileOnly "androidx.navigation:navigation-compose:${project.versions.jetpack}"
+    // Fragment and Fragment navigation are optional in the host app; the Mobile Views producers
+    // only touch them after checking they are present.
+    compileOnly "androidx.fragment:fragment:${project.versions.fragment}"
+    compileOnly "androidx.navigation:navigation-fragment:${project.versions.jetpack}"
     compileOnly "androidx.compose.ui:ui:${project.versions.composeui}"
 
     // Add Compose runtime for tests to satisfy the Compose Compiler
     testImplementation "androidx.compose.runtime:runtime:${project.versions.composeui}"
     testImplementation "androidx.compose.ui:ui:${project.versions.composeui}"
+    testImplementation "androidx.fragment:fragment:${project.versions.fragment}"
+    testImplementation "androidx.navigation:navigation-fragment:${project.versions.jetpack}"
 
     testImplementation project(path: ':agent-core', configuration: 'fat')
     testImplementation fileTree(dir: 'libs', include: '*.jar')

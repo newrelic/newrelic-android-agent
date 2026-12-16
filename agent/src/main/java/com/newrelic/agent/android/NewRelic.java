@@ -31,6 +31,10 @@ import com.newrelic.agent.android.logging.NullAgentLog;
 import com.newrelic.agent.android.measurement.HttpTransactionMeasurement;
 import com.newrelic.agent.android.metric.MetricNames;
 import com.newrelic.agent.android.metric.MetricUnit;
+import com.newrelic.agent.android.mobileview.MobileViewContext;
+import com.newrelic.agent.android.mobileview.MobileViewTiming;
+import com.newrelic.agent.android.mobileview.UiFramework;
+import com.newrelic.agent.android.mobileview.ViewAppearance;
 import com.newrelic.agent.android.rum.AppApplicationLifeCycle;
 import com.newrelic.agent.android.sessionReplay.SessionReplay;
 import com.newrelic.agent.android.sessionReplay.CompositeEventListener;
@@ -988,6 +992,152 @@ public final class NewRelic {
             breadcrumbAttributes.put(AnalyticsAttribute.EVENT_NAME_ATTRIBUTE, breadcrumbName);
         }
         return AnalyticsControllerImpl.getInstance().recordBreadcrumb(breadcrumbName, breadcrumbAttributes);
+    }
+
+    /**
+     * Names the screen the user is on, for apps whose screens the agent cannot see on its own
+     * (hybrid and custom navigation). Requires the {@link FeatureFlag#ManualMobileViews} feature
+     * flag.
+     * <p>
+     * Browser route-change semantics: setting a new view ends the previous manual view and records
+     * its time on screen as a MobileView event. A manual view is also ended, and not re-opened,
+     * when the app goes to the background.
+     *
+     * @param name        Name of the screen. Required. Longer names are truncated to 128 characters.
+     * @param viewClass   Class or type name of the screen. An empty value reports the name.
+     * @param uiFramework One of AndroidActivity, AndroidFragment, Compose or Manual. An empty
+     *                    value reports Manual, and so does an unrecognized one, with a warning.
+     * @param attributes  Custom attributes for this screen's MobileView event. An attribute that
+     *                    is part of the MobileView schema is ignored. Values must be of type
+     *                    String, Double, or Boolean.
+     * @return Returns true if the view was accepted. Returns false, and logs why, when the manual
+     * feature flag is off or the name is empty.
+     */
+    public static boolean setCurrentView(String name, String viewClass, String uiFramework, Map<String, Object> attributes) {
+        StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                .replace(MetricNames.TAG_NAME, "setCurrentView"));
+
+        if (!FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews)) {
+            log.warn("NewRelic.setCurrentView: the ManualMobileViews feature flag is disabled, ignoring.");
+            return false;
+        }
+
+        if (name == null || name.isEmpty()) {
+            log.warn("NewRelic.setCurrentView: the view name must not be null or empty, ignoring.");
+            return false;
+        }
+
+        try {
+            return MobileViewContext.getInstance().onManualViewSet(ViewAppearance.builder(name)
+                    .viewClass(viewClass)
+                    .uiFramework(toUiFramework(uiFramework))
+                    .attributes(attributes)
+                    .build()) != null;
+        } catch (Exception e) {
+            log.error("NewRelic.setCurrentView: ", e);
+            return false;
+        }
+    }
+
+    /**
+     * Declares that construction of the next view named with
+     * {@link #setCurrentView(String, String, String, Map)} starts now, so that view reports a load
+     * time. Optional. Call it as the screen starts to build; the next {@code setCurrentView} uses
+     * it. Calling it again before then replaces the earlier call. It is cleared when the app goes
+     * to the background and on a new session, and a start more than 10 minutes old is ignored. A
+     * declared start that is never used records nothing. Requires the
+     * {@link FeatureFlag#ManualMobileViews} feature flag.
+     */
+    public static void beginViewLoad() {
+        StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                .replace(MetricNames.TAG_NAME, "beginViewLoad"));
+
+        if (!FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews)) {
+            log.warn("NewRelic.beginViewLoad: the ManualMobileViews feature flag is disabled, ignoring.");
+            return;
+        }
+
+        try {
+            MobileViewContext.getInstance().beginManualViewLoad();
+        } catch (Exception e) {
+            log.error("NewRelic.beginViewLoad: ", e);
+        }
+    }
+
+    /**
+     * Standard timing name for the moment a screen is fully loaded and no longer showing
+     * placeholders. The same string on every New Relic mobile agent, so dashboards line up across
+     * apps. Not reserved.
+     */
+    public static final String TIME_TO_FULL_DISPLAY = MobileViewTiming.TIME_TO_FULL_DISPLAY;
+
+    /**
+     * Standard timing name for the moment a screen responds to touches. The same string on every
+     * New Relic mobile agent. Not reserved.
+     */
+    public static final String TIME_TO_INTERACTIVE = MobileViewTiming.TIME_TO_INTERACTIVE;
+
+    /**
+     * Records how long something took on the current view, as a MobileViewTiming event. The agent
+     * measures the duration, from when the view's construction began (or, if that was not
+     * observed, from when it appeared) until this call, so the mark shares its origin with the
+     * agent's own timeToInitialDisplay.
+     * <p>
+     * Fails, returning false, when no view is currently tracked: with no zero point, a wrong number
+     * is worse than none. Use {@link #recordViewTiming(String, double)} to supply the duration
+     * yourself. Active when either Mobile Views feature flag is on.
+     *
+     * @param name Name of the timing, up to 128 characters. "timeToInitialDisplay" is reserved for
+     *             the agent. At most 16 timings are recorded per view instance.
+     * @return Returns true if the timing was recorded. Every rejection is logged with its reason.
+     */
+    public static boolean markViewTiming(String name) {
+        StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                .replace(MetricNames.TAG_NAME, "markViewTiming"));
+
+        try {
+            return MobileViewContext.getInstance().getTiming().markTiming(name);
+        } catch (Exception e) {
+            log.error("NewRelic.markViewTiming: ", e);
+            return false;
+        }
+    }
+
+    /**
+     * Records a timing with a duration you measured, as a MobileViewTiming event. Use it when the
+     * view's construction start is the wrong zero point, for example a prefetch that began before
+     * navigation. Unlike {@link #markViewTiming(String)} it succeeds with no view current: the
+     * event is then recorded without view identity. Active when either Mobile Views feature flag
+     * is on.
+     *
+     * @param name         Name of the timing, up to 128 characters. "timeToInitialDisplay" is
+     *                     reserved for the agent. At most 16 timings are recorded per view instance.
+     * @param milliseconds Duration in milliseconds: finite, not negative, and at most 600000.
+     * @return Returns true if the timing was recorded. Every rejection is logged with its reason.
+     */
+    public static boolean recordViewTiming(String name, double milliseconds) {
+        StatsEngine.notice().inc(MetricNames.SUPPORTABILITY_API
+                .replace(MetricNames.TAG_NAME, "recordViewTiming"));
+
+        try {
+            return MobileViewContext.getInstance().getTiming().recordTiming(name, milliseconds);
+        } catch (Exception e) {
+            log.error("NewRelic.recordViewTiming: ", e);
+            return false;
+        }
+    }
+
+    // Empty reports Manual. A value outside the closed set reports Manual too, with a warning.
+    private static UiFramework toUiFramework(String uiFramework) {
+        if (uiFramework == null || uiFramework.isEmpty()) {
+            return UiFramework.Manual;
+        }
+        final UiFramework framework = UiFramework.fromWireValue(uiFramework);
+        if (framework == null) {
+            log.warn("NewRelic.setCurrentView: unknown uiFramework [" + uiFramework + "], reporting Manual.");
+            return UiFramework.Manual;
+        }
+        return framework;
     }
 
     /**

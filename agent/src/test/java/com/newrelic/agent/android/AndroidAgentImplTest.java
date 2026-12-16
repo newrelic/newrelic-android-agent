@@ -17,6 +17,8 @@ import android.content.Context;
 import android.content.res.Resources;
 
 import com.newrelic.agent.android.analytics.AnalyticsAttribute;
+import com.newrelic.agent.android.mobileview.ViewAppearance;
+import com.newrelic.agent.android.mobileview.MobileViewContext;
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
 import com.newrelic.agent.android.analytics.AnalyticsEvent;
 import com.newrelic.agent.android.analytics.AnalyticsEventCategory;
@@ -366,6 +368,71 @@ public class AndroidAgentImplTest {
                 AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
         Assert.assertTrue("Session Replay must resume recording once foregrounded",
                 SessionReplay.isReplayRecording());
+    }
+
+    @Test
+    public void applicationBackgrounded_endsTheOpenMobileViewVisit_whenAMobileViewsFlagIsOn() throws Exception {
+        FeatureFlag.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext context = MobileViewContext.getInstance();
+        context.reset();
+        agentStart();
+        setForegrounded(false);
+
+        context.onManualViewSet(ViewAppearance.builder("Home").build());
+        Assert.assertTrue(context.isCurrentVisitOpen());
+
+        agentImpl.applicationBackgrounded(new ApplicationStateEvent(ApplicationStateMonitor.getInstance()));
+
+        Assert.assertFalse("Backgrounding ends the visit", context.isCurrentVisitOpen());
+        Assert.assertEquals("but not the view", "Home", context.getReferrer().getCurrentView());
+        context.reset();
+        FeatureFlag.disableFeature(FeatureFlag.ManualMobileViews);
+    }
+
+    @Test
+    public void applicationBackgrounded_doesNotTouchTheViewSubsystem_whenBothMobileViewsFlagsAreOff() throws Exception {
+        FeatureFlag.disableFeature(FeatureFlag.AutomaticMobileViews);
+        FeatureFlag.disableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext context = MobileViewContext.getInstance();
+        context.reset();
+        agentStart();
+        setForegrounded(false);
+
+        context.onManualViewSet(ViewAppearance.builder("Home").build());
+        agentImpl.applicationBackgrounded(new ApplicationStateEvent(ApplicationStateMonitor.getInstance()));
+
+        Assert.assertTrue("Goal 5: the hook is not called, so the visit is untouched", context.isCurrentVisitOpen());
+        context.reset();
+    }
+
+    @Test
+    public void onSessionRestarted_clearsADeclaredManualLoadStart() throws Exception {
+        FeatureFlag.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext context = MobileViewContext.getInstance();
+        context.reset();
+        agentStart();
+
+        context.beginManualViewLoad();
+        agentImpl.onSessionRestarted();
+        context.onManualViewSet(ViewAppearance.builder("Home").build());
+
+        Assert.assertEquals("noLoadStartDeclared", pendingReasonOfNextManualView(context));
+        context.reset();
+        FeatureFlag.disableFeature(FeatureFlag.ManualMobileViews);
+    }
+
+    // Ends the open manual view and reads why it has no load time.
+    private String pendingReasonOfNextManualView(MobileViewContext context) {
+        AnalyticsControllerImpl.getInstance().getEventManager().empty();
+        context.onManualViewSet(ViewAppearance.builder("Next").build());
+        for (AnalyticsEvent event : AnalyticsControllerImpl.getInstance().getEventManager().getQueuedEvents()) {
+            for (AnalyticsAttribute attribute : event.getAttributeSet()) {
+                if (attribute.getName().equals(AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_UNAVAILABLE_REASON_ATTRIBUTE)) {
+                    return attribute.getStringValue();
+                }
+            }
+        }
+        return null;
     }
 
     /**

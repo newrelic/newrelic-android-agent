@@ -28,6 +28,7 @@ buildscript {
                 agent  : newrelic.agent.version,
                 gradle : "8.1.1",
                 jetpack: "2.5.3",
+                fragment: "1.5.4",
                 composeui: "1.4.3",
                 composeCompiler:"1.2.0",
 
