@@ -841,7 +841,11 @@ public class AnalyticsControllerImpl extends HarvestAdapter implements Analytics
     }
 
     /**
-     * Records an event without validating attributes! Only for internal event use!
+     * Records an agent-owned event. The event name is not validated and the event type only for its
+     * characters, so reserved types are accepted. The attributes are filtered like any other
+     * (empty, oversized or invalid values are dropped) but nothing here reserves attribute names
+     * against the caller: a caller that merges customer attributes must do that itself. Only for
+     * internal event use!
      *
      * @param name            name attribute. can be the same as eventType.
      * @param eventCategory   category for this particular event. Will be available as an attribute.

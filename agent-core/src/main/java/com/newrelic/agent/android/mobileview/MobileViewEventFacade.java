@@ -13,10 +13,12 @@ import com.newrelic.agent.android.analytics.AnalyticsEventCategory;
 import java.util.Map;
 
 /**
- * Records the agent-owned MobileView and MobileViewTiming events. Like UserActionFacade, it gates on
- * the feature flags at the facade level and hands the event to the controller's internal path, so
- * the controller has no Mobile Views methods of its own. Both event types are reserved, so
- * recordCustomEvent cannot produce them.
+ * Records the agent-owned MobileView and MobileViewTiming events. It gates on the feature flags
+ * here, at the facade level, and hands the event to the controller's internal path, the same gate
+ * plus internalRecordEvent approach UserActionFacade uses, so the controller has no Mobile Views
+ * methods of its own. Unlike UserActionFacade it is a static utility, not a singleton, so callers
+ * cannot be handed a substitute: tests exercise it against the real controller. Both event types
+ * are reserved, so recordCustomEvent cannot produce them.
  */
 public final class MobileViewEventFacade {
     private MobileViewEventFacade() {

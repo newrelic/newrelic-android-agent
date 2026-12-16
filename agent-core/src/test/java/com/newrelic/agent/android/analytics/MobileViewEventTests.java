@@ -155,10 +155,4 @@ public class MobileViewEventTests {
         Assert.assertEquals(AnalyticsEventCategory.MobileView, restored.getCategory());
         Assert.assertEquals("Home", getAttributeByName(restored.getAttributeSet(), AnalyticsAttribute.MOBILE_VIEW_NAME_ATTRIBUTE).getStringValue());
     }
-
-    @Test
-    public void theAgentsOwnViewEventsAreValidDespiteTheirTypesBeingReserved() {
-        Assert.assertTrue(new MobileViewEvent(AnalyticsEvent.EVENT_NAME_IS_TYPE, new HashSet<AnalyticsAttribute>()).isValid());
-        Assert.assertTrue(new MobileViewTimingEvent(AnalyticsEvent.EVENT_NAME_IS_TYPE, new HashSet<AnalyticsAttribute>()).isValid());
-    }
 }
