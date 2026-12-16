@@ -54,6 +54,8 @@ import com.newrelic.agent.android.logging.AndroidAgentLog;
 import com.newrelic.agent.android.logging.ForwardingAgentLog;
 import com.newrelic.agent.android.logging.LogLevel;
 import com.newrelic.agent.android.logging.LogReporting;
+import com.newrelic.agent.android.mobileview.MobileViewProducers;
+import com.newrelic.agent.android.mobileview.MobileViewContext;
 import com.newrelic.agent.android.logging.LogReportingConfiguration;
 import com.newrelic.agent.android.measurement.MeasurementEngine;
 import com.newrelic.agent.android.metric.Metric;
@@ -217,7 +219,23 @@ public class AndroidAgentImpl implements
 
         context.registerComponentCallbacks(backgroundListener);
 
+        startMobileViewProducers(context);
+
         setupSession();
+    }
+
+    /**
+     * The automatic Mobile Views producers, started only while AutomaticMobileViews is enabled.
+     */
+    private static void startMobileViewProducers(final Context context) {
+        try {
+            if (FeatureFlag.featureEnabled(FeatureFlag.AutomaticMobileViews)
+                    && context.getApplicationContext() instanceof Application) {
+                MobileViewProducers.initialize((Application) context.getApplicationContext());
+            }
+        } catch (Exception e) {
+            log.error("AndroidAgentImpl: unable to start the Mobile Views producers", e);
+        }
     }
 
     /**
@@ -339,6 +357,12 @@ public class AndroidAgentImpl implements
         //Don't preserve the previous session state!
         TraceMachine.clearActivityHistory();
         agentConfiguration.provideSessionId();
+        runMobileViewsHook("session start", new Runnable() {
+            @Override
+            public void run() {
+                MobileViewContext.getInstance().onSessionStarted();
+            }
+        });
         // Clear sampling override from previous session; will be re-evaluated during feature init
         agentConfiguration.getLogReportingConfiguration().setSamplingOverride(false);
     }
@@ -1065,6 +1089,26 @@ public class AndroidAgentImpl implements
     }
 
 
+    // Goal 5: with both Mobile Views flags off, nothing here calls into the view subsystem.
+    private static boolean mobileViewsEnabled() {
+        return FeatureFlag.featureEnabled(FeatureFlag.AutomaticMobileViews)
+                || FeatureFlag.featureEnabled(FeatureFlag.ManualMobileViews);
+    }
+
+    // Runs a view subsystem hook only when a Mobile Views flag is on, and never lets it throw:
+    // these sit on the paths that stop the agent, send the session's data and start sessions, which
+    // a view tracking bug must not be able to break.
+    private static void runMobileViewsHook(String name, Runnable hook) {
+        if (!mobileViewsEnabled()) {
+            return;
+        }
+        try {
+            hook.run();
+        } catch (Exception e) {
+            log.error("AndroidAgentImpl: Mobile Views " + name + " hook failed", e);
+        }
+    }
+
     @Override
     public void applicationForegrounded(ApplicationStateEvent e) {
         log.info("AndroidAgentImpl: application foregrounded");
@@ -1078,12 +1122,29 @@ public class AndroidAgentImpl implements
         if (!NewRelic.isShutdown) {
             start();
             AnalyticsControllerImpl.getInstance().removeAttribute(AnalyticsAttribute.BACKGROUND_ATTRIBUTE_NAME);
+
+            runMobileViewsHook("foreground", new Runnable() {
+                @Override
+                public void run() {
+                    MobileViewContext.getInstance().onAppForegrounded();
+                }
+            });
         }
     }
 
     @Override
     public void applicationBackgrounded(ApplicationStateEvent e) {
         log.info("AndroidAgentImpl: application backgrounded");
+
+        // End the visits in progress first: stop() finalizes the session and sends what is queued,
+        // so a visit closed after it would miss this session's last harvest.
+        runMobileViewsHook("background", new Runnable() {
+            @Override
+            public void run() {
+                MobileViewContext.getInstance().onAppBackgrounded();
+            }
+        });
+
             stop();
         // BackgroundReporting
         if (FeatureFlag.featureEnabled(FeatureFlag.BackgroundReporting)) {
@@ -1315,6 +1376,13 @@ public class AndroidAgentImpl implements
 
     @Override
     public void onSessionRestarted() {
+        runMobileViewsHook("session restart", new Runnable() {
+            @Override
+            public void run() {
+                MobileViewContext.getInstance().onSessionStarted();
+            }
+        });
+
         // Shut down previous session's reporters before re-evaluating sampling
         if (agentConfiguration.getSessionReplayConfiguration().isSessionReplayEnabled()) {
             SessionReplay.deInitialize();
