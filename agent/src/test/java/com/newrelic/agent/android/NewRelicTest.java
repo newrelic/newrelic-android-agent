@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verify;
 
 import com.newrelic.agent.android.agentdata.AgentDataReporter;
 import com.newrelic.agent.android.analytics.AnalyticsAttribute;
+import com.newrelic.agent.android.mobileview.MobileViewContext;
 import com.newrelic.agent.android.analytics.AnalyticsAttributeStore;
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
 import com.newrelic.agent.android.analytics.AnalyticsEvent;
@@ -182,6 +183,8 @@ public class NewRelicTest {
 
     @After
     public void tearDown() {
+        NewRelic.disableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
         AnalyticsControllerImpl.shutdown();
         Measurements.shutdown();
         PayloadController.shutdown();
@@ -1171,6 +1174,193 @@ public class NewRelicTest {
         agentConfiguration.getLogReportingConfiguration().setLoggingEnabled(true);
         agentConfiguration.getLogReportingConfiguration().setLogLevel(LogLevel.DEBUG);
         agentConfiguration.getLogReportingConfiguration().setSamplingOverride(false);
+    }
+
+    private List<AnalyticsEvent> mobileViewEvents() {
+        List<AnalyticsEvent> views = new ArrayList<>();
+        for (AnalyticsEvent event : eventManager.getQueuedEvents()) {
+            if (AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW.equals(event.getEventType())) {
+                views.add(event);
+            }
+        }
+        return views;
+    }
+
+    private static String viewAttr(AnalyticsEvent event, String name) {
+        for (AnalyticsAttribute attribute : event.getAttributeSet()) {
+            if (attribute.getName().equals(name)) {
+                return attribute.getStringValue();
+            }
+        }
+        return null;
+    }
+
+    @Test
+    public void testSetCurrentViewIsRejectedWhenTheManualFlagIsOff() {
+        NewRelic.disableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+
+        Assert.assertFalse(NewRelic.setCurrentView("Home", null, null, null));
+        Assert.assertNull(MobileViewContext.getInstance().getReferrer().getCurrentView());
+    }
+
+    @Test
+    public void testSetCurrentViewIsRejectedForAnEmptyName() {
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+
+        Assert.assertFalse(NewRelic.setCurrentView(null, null, null, null));
+        Assert.assertFalse(NewRelic.setCurrentView("", null, null, null));
+        Assert.assertNull(MobileViewContext.getInstance().getReferrer().getCurrentView());
+    }
+
+    @Test
+    public void testSetCurrentViewEmitsTheOutgoingViewWithItsDwell() {
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+        eventManager.empty();
+
+        Map<String, Object> custom = new HashMap<>();
+        custom.put("plan", "gold");
+        custom.put("viewName", "Spoofed");
+
+        Assert.assertTrue(NewRelic.setCurrentView("Home", "com.app.HomeScreen", "Compose", custom));
+        Assert.assertTrue("The new view records nothing until it is replaced", mobileViewEvents().isEmpty());
+        Assert.assertTrue(NewRelic.setCurrentView("Detail", null, null, null));
+
+        List<AnalyticsEvent> events = mobileViewEvents();
+        Assert.assertEquals(1, events.size());
+        AnalyticsEvent home = events.get(0);
+        Assert.assertEquals("Home", viewAttr(home, AnalyticsAttribute.MOBILE_VIEW_NAME_ATTRIBUTE));
+        Assert.assertEquals("com.app.HomeScreen", viewAttr(home, AnalyticsAttribute.MOBILE_VIEW_CLASS_ATTRIBUTE));
+        Assert.assertEquals("Compose", viewAttr(home, AnalyticsAttribute.MOBILE_VIEW_UI_FRAMEWORK_ATTRIBUTE));
+        Assert.assertEquals("gold", viewAttr(home, "plan"));
+        Assert.assertNotNull(viewAttr(home, AnalyticsAttribute.MOBILE_VIEW_INSTANCE_ID_ATTRIBUTE));
+        Assert.assertNotNull(viewAttr(home, AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_UNAVAILABLE_REASON_ATTRIBUTE));
+    }
+
+    @Test
+    public void testSetCurrentViewDefaultsAndUnknownFramework() {
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+        eventManager.empty();
+
+        Assert.assertTrue(NewRelic.setCurrentView("A", "", "", null));
+        Assert.assertTrue(NewRelic.setCurrentView("B", null, "NotAFramework", null));
+        Assert.assertTrue(NewRelic.setCurrentView("C", null, null, null));
+
+        List<AnalyticsEvent> events = mobileViewEvents();
+        Assert.assertEquals(2, events.size());
+        Assert.assertEquals("An empty viewClass reports the name", "A", viewAttr(events.get(0), AnalyticsAttribute.MOBILE_VIEW_CLASS_ATTRIBUTE));
+        Assert.assertEquals("An empty uiFramework reports Manual", "Manual", viewAttr(events.get(0), AnalyticsAttribute.MOBILE_VIEW_UI_FRAMEWORK_ATTRIBUTE));
+        Assert.assertEquals("An unknown uiFramework reports Manual", "Manual", viewAttr(events.get(1), AnalyticsAttribute.MOBILE_VIEW_UI_FRAMEWORK_ATTRIBUTE));
+    }
+
+    @Test
+    public void testBeginViewLoadGivesTheNextManualViewALoadTime() {
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+        eventManager.empty();
+
+        NewRelic.beginViewLoad();
+        Assert.assertTrue(NewRelic.setCurrentView("Home", null, null, null));
+        Assert.assertTrue(NewRelic.setCurrentView("Detail", null, null, null));
+
+        AnalyticsEvent home = mobileViewEvents().get(0);
+        boolean hasLoadTime = false;
+        for (AnalyticsAttribute attribute : home.getAttributeSet()) {
+            hasLoadTime |= attribute.getName().equals(AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_MS_ATTRIBUTE);
+        }
+        Assert.assertTrue("The declared load start gives the view a loadTimeMs", hasLoadTime);
+        Assert.assertNull(viewAttr(home, AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_UNAVAILABLE_REASON_ATTRIBUTE));
+    }
+
+    @Test
+    public void testBeginViewLoadIsIgnoredWhenTheManualFlagIsOff() {
+        NewRelic.disableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+        NewRelic.beginViewLoad();
+
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        eventManager.empty();
+        NewRelic.setCurrentView("Home", null, null, null);
+        NewRelic.setCurrentView("Detail", null, null, null);
+
+        Assert.assertEquals("noLoadStartDeclared",
+                viewAttr(mobileViewEvents().get(0), AnalyticsAttribute.MOBILE_VIEW_LOAD_TIME_UNAVAILABLE_REASON_ATTRIBUTE));
+    }
+
+    private List<AnalyticsEvent> viewTimings() {
+        List<AnalyticsEvent> timings = new ArrayList<>();
+        for (AnalyticsEvent event : eventManager.getQueuedEvents()) {
+            if (AnalyticsEvent.EVENT_TYPE_MOBILE_VIEW_TIMING.equals(event.getEventType())) {
+                timings.add(event);
+            }
+        }
+        return timings;
+    }
+
+    @Test
+    public void testViewTimingIsRejectedWhenBothMobileViewsFlagsAreOff() {
+        NewRelic.disableFeature(FeatureFlag.ManualMobileViews);
+        NewRelic.disableFeature(FeatureFlag.AutomaticMobileViews);
+        MobileViewContext.getInstance().reset();
+        eventManager.empty();
+
+        Assert.assertFalse(NewRelic.markViewTiming(NewRelic.TIME_TO_FULL_DISPLAY));
+        Assert.assertFalse(NewRelic.recordViewTiming(NewRelic.TIME_TO_FULL_DISPLAY, 10));
+        Assert.assertTrue(viewTimings().isEmpty());
+    }
+
+    @Test
+    public void testMarkViewTimingNeedsACurrentViewAndRecordViewTimingDoesNot() {
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+        eventManager.empty();
+
+        Assert.assertFalse("No zero point, so a mark fails", NewRelic.markViewTiming(NewRelic.TIME_TO_FULL_DISPLAY));
+        Assert.assertTrue("The caller supplied the value", NewRelic.recordViewTiming("prefetch", 120));
+
+        AnalyticsEvent recorded = viewTimings().get(0);
+        Assert.assertEquals("prefetch", viewAttr(recorded, AnalyticsAttribute.MOBILE_VIEW_TIMING_NAME_ATTRIBUTE));
+        Assert.assertNull("Unattributed", viewAttr(recorded, AnalyticsAttribute.MOBILE_VIEW_INSTANCE_ID_ATTRIBUTE));
+    }
+
+    @Test
+    public void testMarkViewTimingAgainstTheCurrentManualView() {
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+        eventManager.empty();
+
+        Assert.assertTrue(NewRelic.setCurrentView("Home", null, null, null));
+        Assert.assertTrue(NewRelic.markViewTiming(NewRelic.TIME_TO_INTERACTIVE));
+
+        AnalyticsEvent mark = viewTimings().get(0);
+        Assert.assertEquals("timeToInteractive", viewAttr(mark, AnalyticsAttribute.MOBILE_VIEW_TIMING_NAME_ATTRIBUTE));
+        Assert.assertEquals("Home", viewAttr(mark, AnalyticsAttribute.MOBILE_VIEW_NAME_ATTRIBUTE));
+        Assert.assertNotNull(viewAttr(mark, AnalyticsAttribute.MOBILE_VIEW_INSTANCE_ID_ATTRIBUTE));
+    }
+
+    @Test
+    public void testViewTimingRejectsTheReservedNameBadNamesAndBadDurations() {
+        NewRelic.enableFeature(FeatureFlag.ManualMobileViews);
+        MobileViewContext.getInstance().reset();
+        eventManager.empty();
+        NewRelic.setCurrentView("Home", null, null, null);
+
+        Assert.assertFalse(NewRelic.markViewTiming("timeToInitialDisplay"));
+        Assert.assertFalse(NewRelic.recordViewTiming("timeToInitialDisplay", 5));
+        Assert.assertFalse(NewRelic.recordViewTiming("", 5));
+        Assert.assertFalse(NewRelic.recordViewTiming("x", Double.NaN));
+        Assert.assertFalse(NewRelic.recordViewTiming("x", -1));
+        Assert.assertFalse(NewRelic.recordViewTiming("x", 600001));
+        Assert.assertTrue(viewTimings().isEmpty());
+    }
+
+    @Test
+    public void testViewTimingStandardNamesAreTheSameStringOnEveryAgent() {
+        Assert.assertEquals("timeToFullDisplay", NewRelic.TIME_TO_FULL_DISPLAY);
+        Assert.assertEquals("timeToInteractive", NewRelic.TIME_TO_INTERACTIVE);
     }
 
     @Test
