@@ -45,6 +45,7 @@ import com.newrelic.agent.android.metric.MetricNames;
 import com.newrelic.agent.android.metric.MetricStore;
 import com.newrelic.agent.android.sessionReplay.SessionReplay;
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration;
+import com.newrelic.agent.android.sessionReplay.SessionReplayMode;
 import com.newrelic.agent.android.stats.StatsEngine;
 import com.newrelic.agent.android.test.mock.Providers;
 import com.newrelic.agent.android.tracing.TraceMachine;
@@ -375,11 +376,41 @@ public class AndroidAgentImplTest {
      * copies the harvest response's SessionReplayConfiguration over the live one in place).
      */
     private void enableSessionReplayDeterministically() {
+        enableSessionReplayDeterministically(true);
+    }
+
+    private void enableSessionReplayDeterministically(boolean autoStart) {
         SessionReplayConfiguration srConfig = spy(agentConfig.getSessionReplayConfiguration());
         doNothing().when(srConfig).setConfiguration(any());
         srConfig.setEnabled(true);
         srConfig.setSamplingRate(100.0);
+        srConfig.setAutoStart(autoStart);
         agentConfig.setSessionReplayConfiguration(srConfig);
+    }
+
+    @Test
+    public void autoStartTrue_withFullSampling_startsSessionReplayOnLaunch() throws Exception {
+        // Control for the auto_start=false test below: identical setup, only autoStart differs.
+        enableSessionReplayDeterministically(true);
+
+        agentStart();
+
+        Assert.assertTrue("Session Replay must record on launch when auto_start is true and sampling is 100%",
+                SessionReplay.isReplayRecording());
+    }
+
+    @Test
+    public void autoStartFalse_withFullSampling_doesNotStartSessionReplayOnLaunch() throws Exception {
+        // NR-527703: auto_start=false suppresses the automatic start and ignores the sampling rate,
+        // so even at 100% nothing records until the app calls recordReplay().
+        enableSessionReplayDeterministically(false);
+
+        agentStart();
+
+        Assert.assertFalse("Session Replay must not record on launch when auto_start is false, even at 100% sampling",
+                SessionReplay.isReplayRecording());
+        Assert.assertNotEquals("Session Replay must not be in FULL mode when auto_start is false",
+                SessionReplayMode.FULL, SessionReplay.getCurrentMode());
     }
 
     @Ignore
