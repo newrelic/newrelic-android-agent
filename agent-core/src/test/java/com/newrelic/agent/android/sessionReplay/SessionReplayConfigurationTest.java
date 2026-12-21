@@ -340,4 +340,92 @@ public class SessionReplayConfigurationTest {
         String deflated = gson.toJson(serialized, SessionReplayConfiguration.class);
         Assert.assertTrue(inflated.equals(deflated));
     }
+
+    @Test
+    public void testAutoStartDefaultsToTrue() {
+        Assert.assertTrue(new SessionReplayConfiguration().isAutoStart());
+    }
+
+    @Test
+    public void testAutoStartParsedFromConnectResponse() {
+        Gson plainGson = new GsonBuilder().create();
+
+        SessionReplayConfiguration off = plainGson.fromJson(
+                "{\"enabled\": true, \"auto_start\": false}", SessionReplayConfiguration.class);
+        Assert.assertFalse(off.isAutoStart());
+
+        SessionReplayConfiguration on = plainGson.fromJson(
+                "{\"enabled\": true, \"auto_start\": true}", SessionReplayConfiguration.class);
+        Assert.assertTrue(on.isAutoStart());
+    }
+
+    @Test
+    public void testAutoStartAbsentOrNullIsTrue() {
+        Gson plainGson = new GsonBuilder().create();
+
+        SessionReplayConfiguration absent = plainGson.fromJson(
+                "{\"enabled\": true}", SessionReplayConfiguration.class);
+        Assert.assertTrue(absent.isAutoStart());
+
+        SessionReplayConfiguration nullValue = plainGson.fromJson(
+                "{\"enabled\": true, \"auto_start\": null}", SessionReplayConfiguration.class);
+        Assert.assertTrue(nullValue.isAutoStart());
+    }
+
+    @Test
+    public void testSetConfigurationCopiesAutoStart() {
+        SessionReplayConfiguration live = new SessionReplayConfiguration();
+        SessionReplayConfiguration remote = new SessionReplayConfiguration();
+        remote.setAutoStart(false);
+
+        live.setConfiguration(remote);
+        Assert.assertFalse(live.isAutoStart());
+
+        remote.setAutoStart(true);
+        live.setConfiguration(remote);
+        Assert.assertTrue(live.isAutoStart());
+    }
+
+    @Test
+    public void testEqualsAndHashCodeDistinguishAutoStart() {
+        SessionReplayConfiguration a = new SessionReplayConfiguration();
+        SessionReplayConfiguration b = new SessionReplayConfiguration();
+        Assert.assertEquals(a, b);
+        Assert.assertEquals(a.hashCode(), b.hashCode());
+
+        b.setAutoStart(false);
+        Assert.assertNotEquals(a, b);
+    }
+
+    private static SessionReplayConfiguration modeConfig(boolean autoStart, double samplingRate, double errorSamplingRate) {
+        SessionReplayConfiguration config = new SessionReplayConfiguration();
+        config.setAutoStart(autoStart);
+        config.setSamplingRate(samplingRate);
+        config.setErrorSamplingRate(errorSamplingRate);
+        return config;
+    }
+
+    @Test
+    public void testResolveStartModeWithAutoStartFollowsSampling() {
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(true, 100.0, 100.0).resolveStartMode(null));
+        Assert.assertEquals(SessionReplayMode.ERROR, modeConfig(true, -1.0, 100.0).resolveStartMode(null));
+        Assert.assertEquals(SessionReplayMode.OFF, modeConfig(true, -1.0, -1.0).resolveStartMode(null));
+        // The current mode only matters when auto_start is false
+        Assert.assertEquals(SessionReplayMode.OFF, modeConfig(true, -1.0, -1.0).resolveStartMode(SessionReplayMode.FULL));
+    }
+
+    @Test
+    public void testResolveStartModeWithoutAutoStartIgnoresSampling() {
+        Assert.assertEquals(SessionReplayMode.OFF, modeConfig(false, 100.0, 100.0).resolveStartMode(null));
+        Assert.assertEquals(SessionReplayMode.OFF, modeConfig(false, -1.0, 100.0).resolveStartMode(null));
+    }
+
+    @Test
+    public void testResolveStartModeWithoutAutoStartKeepsRunningFullRecording() {
+        // A recording the app started with recordReplay() must survive the harvest-connected re-evaluation
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(false, 100.0, 100.0).resolveStartMode(SessionReplayMode.FULL));
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(false, -1.0, -1.0).resolveStartMode(SessionReplayMode.FULL));
+        Assert.assertEquals(SessionReplayMode.OFF, modeConfig(false, -1.0, -1.0).resolveStartMode(SessionReplayMode.ERROR));
+        Assert.assertEquals(SessionReplayMode.OFF, modeConfig(false, -1.0, -1.0).resolveStartMode(SessionReplayMode.OFF));
+    }
 }
