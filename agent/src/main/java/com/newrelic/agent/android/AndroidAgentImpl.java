@@ -853,6 +853,11 @@ public class AndroidAgentImpl implements
             // SessionReplay not yet initialized - initialize in FULL mode
             log.debug("recordReplay: Initializing SessionReplay in FULL mode");
             try {
+                // The launch path only creates the reporter when it starts the recorder (mode != OFF).
+                // With auto_start=false the launch mode is OFF, so on a fresh install (no cached
+                // config for PayloadController.initialize() to act on) the reporter doesn't exist
+                // yet, and every frame captured below would be dropped at harvest.
+                PayloadController.ensureSessionReplayReporterInitialized(AgentConfiguration.getInstance());
                 SessionReplayModeManager.getInstance().transitionTo(SessionReplayMode.FULL, "APIRecordReplay");
                 SessionReplay.initSessionReplay(SessionReplayMode.FULL);
                 AnalyticsControllerImpl.getInstance().setAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED, true);

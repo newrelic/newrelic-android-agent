@@ -46,6 +46,7 @@ import com.newrelic.agent.android.metric.MetricStore;
 import com.newrelic.agent.android.sessionReplay.SessionReplay;
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration;
 import com.newrelic.agent.android.sessionReplay.SessionReplayMode;
+import com.newrelic.agent.android.sessionReplay.SessionReplayReporter;
 import com.newrelic.agent.android.stats.StatsEngine;
 import com.newrelic.agent.android.test.mock.Providers;
 import com.newrelic.agent.android.tracing.TraceMachine;
@@ -411,6 +412,35 @@ public class AndroidAgentImplTest {
                 SessionReplay.isReplayRecording());
         Assert.assertNotEquals("Session Replay must not be in FULL mode when auto_start is false",
                 SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+    }
+
+    @Test
+    public void recordReplay_afterAutoStartFalseLaunch_createsSessionReplayReporter() throws Exception {
+        // NR-527703: with auto_start=false the launch mode is OFF, so the launch path never calls
+        // ensureSessionReplayReporterInitialized(). On a fresh install nothing else creates the
+        // reporter either, so a recordReplay() that only starts the recorder captures frames that
+        // SessionReplayReporter.reportSessionReplayData() then drops ("not initialized").
+        enableSessionReplayDeterministically(false);
+        agentStart();
+
+        // recordReplay() reads the static AgentConfiguration, not this test's agentConfig.
+        final AgentConfiguration singleton = AgentConfiguration.getInstance();
+        final SessionReplayConfiguration originalConfig = singleton.getSessionReplayConfiguration();
+        singleton.setSessionReplayConfiguration(agentConfig.getSessionReplayConfiguration());
+
+        try {
+            // Fresh-install state: no reporter was created at boot.
+            SessionReplayReporter.shutdown();
+            Assert.assertNull("Precondition: no reporter before recordReplay()", SessionReplayReporter.getInstance());
+
+            Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
+
+            Assert.assertNotNull("recordReplay() must create the reporter, or recorded frames are dropped at harvest",
+                    SessionReplayReporter.getInstance());
+        } finally {
+            SessionReplayReporter.shutdown();
+            singleton.setSessionReplayConfiguration(originalConfig);
+        }
     }
 
     @Ignore
