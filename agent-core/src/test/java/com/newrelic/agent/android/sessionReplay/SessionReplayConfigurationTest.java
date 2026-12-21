@@ -347,7 +347,7 @@ public class SessionReplayConfigurationTest {
     }
 
     @Test
-    public void testAutoStartParsedFromConnectResponse() {
+    public void testAutoStartParsedFromJson() {
         Gson plainGson = new GsonBuilder().create();
 
         SessionReplayConfiguration off = plainGson.fromJson(
@@ -397,6 +397,7 @@ public class SessionReplayConfigurationTest {
         Assert.assertNotEquals(a, b);
     }
 
+    // The sample seed is always within [0, 100]: a rate of 100.0 always samples, -1.0 never does.
     private static SessionReplayConfiguration modeConfig(boolean autoStart, double samplingRate, double errorSamplingRate) {
         SessionReplayConfiguration config = new SessionReplayConfiguration();
         config.setAutoStart(autoStart);

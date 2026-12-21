@@ -416,6 +416,7 @@ public class SessionReplayConfiguration {
                 ", maskUserInputText=" + maskUserInputText +
                 ", maskAllUserTouches=" + maskAllUserTouches +
                 ", maskAllImages=" + maskAllImages +
+                ", autoStart=" + autoStart +
                 ", textMaskingStrategy=" + textMaskingStrategy +
                 ", customMaskingRules=" + customMaskingRules +
                 ", maskedViewClasses=" + maskedViewClasses +
