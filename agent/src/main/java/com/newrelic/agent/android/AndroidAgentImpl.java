@@ -1022,24 +1022,20 @@ public class AndroidAgentImpl implements
     }
 
     /**
-     * Determines the appropriate SessionReplay recording mode based on the sampling configuration.
+     * Determines the appropriate SessionReplay recording mode.
      *
-     * Logic:
-     * - If isSampled() is true: use FULL mode (continuous recording and sending)
-     * - Else if isErrorSampled() is true: use ERROR mode (buffering only, send on error)
-     * - Otherwise: use OFF mode (no recording)
+     * Logic (see {@link SessionReplayConfiguration#resolveStartMode}):
+     * - auto_start false: OFF, so nothing records until NewRelic.recordReplay() is called.
+     *   A FULL recording that is already running is kept.
+     * - Else if isSampled() is true: FULL mode (continuous recording and sending)
+     * - Else if isErrorSampled() is true: ERROR mode (buffering only, send on error)
+     * - Otherwise: OFF mode (no recording)
      *
-     * @param config The SessionReplayConfiguration with sampling rates
+     * @param config The SessionReplayConfiguration with sampling rates and auto_start
      * @return The determined SessionReplayMode
      */
     private static SessionReplayMode determineRecordingMode(SessionReplayConfiguration config) {
-        if (config.isSampled()) {
-            return SessionReplayMode.FULL;
-        } else if (config.isErrorSampled()) {
-            return SessionReplayMode.ERROR;
-        } else {
-            return SessionReplayMode.OFF;
-        }
+        return config.resolveStartMode(SessionReplay.getCurrentMode());
     }
 
     /*
