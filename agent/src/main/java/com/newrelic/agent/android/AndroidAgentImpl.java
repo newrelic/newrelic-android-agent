@@ -1012,7 +1012,17 @@ public class AndroidAgentImpl implements
             agentConfiguration.setOfflineSessionReplayStore(new FileOfflineSessionReplayStore(context));
 
             sessionReplayConfiguration.processCustomMaskingRules();
-            AnalyticsControllerImpl.getInstance().setAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED, true);
+            if (mode != SessionReplayMode.OFF) {
+                AnalyticsControllerImpl.getInstance().setAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED, true);
+            } else if (SessionReplay.getCurrentMode() == null) {
+                // Nothing records at the start of this session (not sampled, or auto_start is false
+                // and the app has not called recordReplay()), so don't tag its events with hasReplay,
+                // and don't carry the attribute over from a previous session. recordReplay() sets it
+                // when recording actually starts. A re-evaluation inside a session that is already
+                // initialized (getCurrentMode() != null) leaves it alone: pauseReplay() documents that
+                // hasReplay stays true for the rest of a session that recorded.
+                AnalyticsControllerImpl.getInstance().removeAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED);
+            }
             Handler uiHandler = new Handler(Looper.getMainLooper());
             SessionReplay.initialize(((Application) context.getApplicationContext()), uiHandler, agentConfiguration, mode);
 

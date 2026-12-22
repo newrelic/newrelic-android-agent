@@ -426,16 +426,22 @@ public class AndroidAgentImplTest {
         withSingletonSessionReplayConfig(() -> {
             Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
             Assert.assertEquals(SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+            Assert.assertNotNull("recordReplay() must set hasReplay",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
 
             agentImpl.onHarvestConnected();
             Assert.assertEquals("a manual recording must survive the harvest-connected re-evaluation",
                     SessionReplayMode.FULL, SessionReplay.getCurrentMode());
             Assert.assertTrue(SessionReplay.isReplayRecording());
+            Assert.assertNotNull("hasReplay must stay set while the recording continues",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
 
             agentImpl.onSessionRestarted();
             Assert.assertFalse("the manual start must not carry into the next session",
                     SessionReplay.isReplayRecording());
             Assert.assertEquals(SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+            Assert.assertNull("hasReplay must not carry into a new session that does not record",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
         });
     }
 
@@ -446,6 +452,8 @@ public class AndroidAgentImplTest {
         enableSessionReplayDeterministically(true, -1.0, -1.0);
         agentStart();
         Assert.assertFalse("Precondition: an unsampled launch does not record", SessionReplay.isReplayRecording());
+        Assert.assertNull("an unsampled launch must not set hasReplay either",
+                AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
 
         withSingletonSessionReplayConfig(() -> {
             Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
@@ -472,6 +480,8 @@ public class AndroidAgentImplTest {
             Assert.assertFalse("harvest-connect must not resume a recording the app paused",
                     SessionReplay.isReplayRecording());
             Assert.assertEquals(SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+            Assert.assertNotNull("hasReplay stays true for the rest of a session that recorded, even after pauseReplay()",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
         });
     }
 
@@ -484,6 +494,8 @@ public class AndroidAgentImplTest {
 
         Assert.assertTrue("Session Replay must record on launch when auto_start is true and sampling is 100%",
                 SessionReplay.isReplayRecording());
+        Assert.assertNotNull("hasReplay must be set when the session records",
+                AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
     }
 
     @Test
@@ -498,6 +510,8 @@ public class AndroidAgentImplTest {
                 SessionReplay.isReplayRecording());
         Assert.assertEquals("Session Replay must stay OFF when auto_start is false",
                 SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+        Assert.assertNull("hasReplay must not be set on a session that does not record",
+                AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
     }
 
     @Test
