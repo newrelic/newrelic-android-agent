@@ -75,6 +75,12 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
     // file manager, and re-register the Harvest listener (causing onHarvest() to fire twice
     // per cycle). Cleared in deInitialize() so onSessionRestarted can re-init normally.
     private static final AtomicBoolean isInitialized = new AtomicBoolean(false);
+
+    // True while the current recording was started by the app calling NewRelic.recordReplay(),
+    // as opposed to the sampling roll at launch. The harvest-connected re-evaluation re-rolls the
+    // start mode a few seconds after launch; this flag lets it keep an app-requested recording
+    // that the roll would otherwise drop. Cleared when the session ends or the app pauses replay.
+    private static final AtomicBoolean startedByApi = new AtomicBoolean(false);
     private static final AtomicBoolean orphanRecoveryDone = new AtomicBoolean(false);
 
     // Registers `instance` with ApplicationStateMonitor exactly once for the process lifetime
@@ -164,6 +170,10 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      * functionality needs to be disabled.
      */
     public static void deInitialize() {
+        // Cleared first: the next session starts from the sampling roll again, and an early
+        // return below must not leave a stale flag behind.
+        startedByApi.set(false);
+
         if(application == null) {
             return;
         }
@@ -655,6 +665,9 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
      * @return true if recording was stopped and harvest triggered, false if already stopped/disabled
      */
     public static boolean pauseReplay() {
+        // The app asked to stop: a later harvest-connected re-evaluation must not resume it.
+        startedByApi.set(false);
+
         if (modeManager == null) {
             return false;
         }
@@ -665,6 +678,21 @@ public class SessionReplay implements OnFrameTakenListener, HarvestLifecycleAwar
             return true;
         }
         return false;
+    }
+
+    /**
+     * Records that the app started (or confirmed) recording through NewRelic.recordReplay().
+     * Lasts until the session ends ({@link #deInitialize()}) or the app calls pauseReplay().
+     */
+    public static void markStartedByApi() {
+        startedByApi.set(true);
+    }
+
+    /**
+     * @return true if the current recording was requested by the app through recordReplay()
+     */
+    public static boolean isStartedByApi() {
+        return startedByApi.get();
     }
 
     /**

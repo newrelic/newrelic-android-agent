@@ -258,17 +258,22 @@ public class SessionReplayConfiguration {
     /**
      * Decides which mode a session starts in.
      * <p>
-     * With auto_start true the sampling seed picks FULL, ERROR or OFF. With auto_start false
-     * nothing starts on its own: the mode is OFF until the app calls NewRelic.recordReplay().
-     * The one exception is a FULL recording that is already running. The harvest-connected
-     * re-evaluation runs a few seconds after launch, and it must not stop a recording the app
+     * A recording the app requested through NewRelic.recordReplay() always wins, whatever
+     * auto_start and the sampling rates say. The harvest-connected re-evaluation runs a few
+     * seconds after launch and re-rolls the sampling, and it must not stop a recording the app
      * started from Application.onCreate.
+     * <p>
+     * Otherwise, with auto_start true the sampling seed picks FULL, ERROR or OFF. With auto_start
+     * false nothing starts on its own: the mode is OFF until the app calls recordReplay().
      *
-     * @param currentMode the mode Session Replay is in right now, or null if not initialized
+     * @param startedByApi true if the app requested the current recording through recordReplay()
      */
-    public SessionReplayMode resolveStartMode(SessionReplayMode currentMode) {
+    public SessionReplayMode resolveStartMode(boolean startedByApi) {
+        if (startedByApi) {
+            return SessionReplayMode.FULL;
+        }
         if (!autoStart) {
-            return currentMode == SessionReplayMode.FULL ? SessionReplayMode.FULL : SessionReplayMode.OFF;
+            return SessionReplayMode.OFF;
         }
         if (isSampled()) {
             return SessionReplayMode.FULL;
@@ -407,7 +412,7 @@ public class SessionReplayConfiguration {
 
     @Override
     public String toString() {
-        return "MobileSessionReplayConfiguration{" +
+        return "SessionReplayConfiguration{" +
                 "enabled=" + enabled +
                 ", samplingRate=" + samplingRate +
                 ", errorSamplingRate=" + errorSamplingRate +

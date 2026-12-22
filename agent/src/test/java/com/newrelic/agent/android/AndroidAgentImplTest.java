@@ -381,12 +381,98 @@ public class AndroidAgentImplTest {
     }
 
     private void enableSessionReplayDeterministically(boolean autoStart) {
+        enableSessionReplayDeterministically(autoStart, 100.0, 100.0);
+    }
+
+    // Sample seed is always in [0, 100]: a rate of 100.0 always samples, -1.0 never does.
+    private void enableSessionReplayDeterministically(boolean autoStart, double samplingRate, double errorSamplingRate) {
         SessionReplayConfiguration srConfig = spy(agentConfig.getSessionReplayConfiguration());
         doNothing().when(srConfig).setConfiguration(any());
         srConfig.setEnabled(true);
-        srConfig.setSamplingRate(100.0);
+        srConfig.setSamplingRate(samplingRate);
+        srConfig.setErrorSamplingRate(errorSamplingRate);
         srConfig.setAutoStart(autoStart);
         agentConfig.setSessionReplayConfiguration(srConfig);
+    }
+
+    /**
+     * recordReplay() and pauseReplay() read the static AgentConfiguration, not this test's
+     * agentConfig, while the launch, harvest-connected and session-restart paths read agentConfig.
+     * Points the singleton at the test's config for the duration of {@code body}.
+     */
+    private void withSingletonSessionReplayConfig(ThrowingBody body) throws Exception {
+        final AgentConfiguration singleton = AgentConfiguration.getInstance();
+        final SessionReplayConfiguration original = singleton.getSessionReplayConfiguration();
+        singleton.setSessionReplayConfiguration(agentConfig.getSessionReplayConfiguration());
+        try {
+            body.run();
+        } finally {
+            singleton.setSessionReplayConfiguration(original);
+        }
+    }
+
+    private interface ThrowingBody {
+        void run() throws Exception;
+    }
+
+    @Test
+    public void autoStartFalse_recordReplayStaysOnAcrossHarvestConnect_andStopsAtSessionRestart() throws Exception {
+        // NR-527703: an app that calls recordReplay() from Application.onCreate must not lose the
+        // recording when the connect completes a few seconds later, and the manual start lasts
+        // for this session only.
+        enableSessionReplayDeterministically(false);
+        agentStart();
+
+        withSingletonSessionReplayConfig(() -> {
+            Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
+            Assert.assertEquals(SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+
+            agentImpl.onHarvestConnected();
+            Assert.assertEquals("a manual recording must survive the harvest-connected re-evaluation",
+                    SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+            Assert.assertTrue(SessionReplay.isReplayRecording());
+
+            agentImpl.onSessionRestarted();
+            Assert.assertFalse("the manual start must not carry into the next session",
+                    SessionReplay.isReplayRecording());
+            Assert.assertEquals(SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+        });
+    }
+
+    @Test
+    public void autoStartTrue_recordReplayStaysOnAcrossHarvestConnectEvenWhenNotSampled() throws Exception {
+        // With auto_start=true a low sampling roll at harvest-connect must not drop a recording
+        // the app asked for.
+        enableSessionReplayDeterministically(true, -1.0, -1.0);
+        agentStart();
+        Assert.assertFalse("Precondition: an unsampled launch does not record", SessionReplay.isReplayRecording());
+
+        withSingletonSessionReplayConfig(() -> {
+            Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
+
+            agentImpl.onHarvestConnected();
+
+            Assert.assertEquals("a manual recording must survive the harvest-connected re-roll",
+                    SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+        });
+    }
+
+    @Test
+    public void autoStartFalse_pauseReplayIsNotUndoneByHarvestConnect() throws Exception {
+        // The API flag must not outlive the app asking to stop.
+        enableSessionReplayDeterministically(false);
+        agentStart();
+
+        withSingletonSessionReplayConfig(() -> {
+            Assert.assertTrue(AndroidAgentImpl.recordReplay());
+            Assert.assertTrue("pauseReplay() must stop the recording", AndroidAgentImpl.pauseReplay());
+
+            agentImpl.onHarvestConnected();
+
+            Assert.assertFalse("harvest-connect must not resume a recording the app paused",
+                    SessionReplay.isReplayRecording());
+            Assert.assertEquals(SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+        });
     }
 
     @Test
@@ -410,8 +496,8 @@ public class AndroidAgentImplTest {
 
         Assert.assertFalse("Session Replay must not record on launch when auto_start is false, even at 100% sampling",
                 SessionReplay.isReplayRecording());
-        Assert.assertNotEquals("Session Replay must not be in FULL mode when auto_start is false",
-                SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+        Assert.assertEquals("Session Replay must stay OFF when auto_start is false",
+                SessionReplayMode.OFF, SessionReplay.getCurrentMode());
     }
 
     @Test
