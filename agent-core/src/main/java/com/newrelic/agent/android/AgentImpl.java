@@ -16,6 +16,13 @@ import java.util.List;
 import java.util.Map;
 
 public interface AgentImpl {
+    /**
+     * Receives the process memory usage, in MB, once it has been sampled.
+     */
+    interface MemorySampleCallback {
+        void onMemorySample(double memoryUsageMb);
+    }
+
     void addTransactionData(TransactionData transactionData);
     List<TransactionData> getAndClearTransactionData();
     void mergeTransactionData(List<TransactionData> transactionDataList);
@@ -45,6 +52,12 @@ public interface AgentImpl {
     ApplicationInformation getApplicationInformation();
 
     EnvironmentInformation getEnvironmentInformation();
+
+    /**
+     * Samples process memory off the calling thread and reports it to the callback, which runs on
+     * the sampling thread. The callback is not invoked if no valid sample could be taken.
+     */
+    void sampleMemoryAsync(MemorySampleCallback callback);
 
     boolean updateSavedConnectInformation();
 

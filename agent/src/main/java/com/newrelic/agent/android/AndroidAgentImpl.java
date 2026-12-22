@@ -106,6 +106,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.Lock;
@@ -132,6 +134,7 @@ public class AndroidAgentImpl implements
     private SavedState savedState;
 
     private final Lock lock = new ReentrantLock();
+    private ExecutorService memorySamplerExecutor;
 
     private final Encoder encoder = new AndroidEncoder();
     private final Decoder decoder = new AndroidDecoder();
@@ -426,14 +429,9 @@ public class AndroidAgentImpl implements
             envInfo.setDiskAvailable(free);
         }
 
-        // Safely sample memory usage, handling potential null returns
-        final ExecutorService executor = Executors.newSingleThreadExecutor();
-        final Future<Sample> future = executor.submit(new Callable<Sample>() {
-            @Override
-            public Sample call() throws Exception {
-                return Sampler.sampleMemory(activityManager);
-            }
-        });
+        // Safely sample memory usage, handling potential null returns. The wait is bounded because
+        // this runs on the crash/error paths (and may be on the main thread): see NR-519563.
+        final Future<Sample> future = submitMemorySample(activityManager);
 
         try {
             Sample memorySample = future.get(100, TimeUnit.MILLISECONDS);
@@ -450,8 +448,6 @@ public class AndroidAgentImpl implements
             log.error("Exception while sampling memory", e);
             AgentHealth.noticeException(e);
             envInfo.setMemoryUsage(0L);
-        } finally {
-            executor.shutdownNow();
         }
 
         envInfo.setOrientation(context.getResources().getConfiguration().orientation);
@@ -459,6 +455,68 @@ public class AndroidAgentImpl implements
         envInfo.setNetworkWanType(getNetworkWanType());
 
         return envInfo;
+    }
+
+    @Override
+    public void sampleMemoryAsync(final MemorySampleCallback callback) {
+        if (callback == null) {
+            return;
+        }
+
+        final ActivityManager activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+
+        try {
+            getMemorySamplerExecutor().execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final Sample memorySample = Sampler.sampleMemory(activityManager);
+
+                        if (memorySample != null && memorySample.getSampleValue() != null) {
+                            // whole MB, as getEnvironmentInformation() reports
+                            final long memoryUsageMb = memorySample.getSampleValue().asLong();
+
+                            if (memoryUsageMb >= 0) {
+                                callback.onMemorySample((double) memoryUsageMb);
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.error("Exception while sampling memory", e);
+                        AgentHealth.noticeException(e);
+                    }
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            log.debug("Memory sample was not scheduled: " + e.getMessage());
+        }
+    }
+
+    private Future<Sample> submitMemorySample(final ActivityManager activityManager) {
+        return getMemorySamplerExecutor().submit(new Callable<Sample>() {
+            @Override
+            public Sample call() throws Exception {
+                return Sampler.sampleMemory(activityManager);
+            }
+        });
+    }
+
+    /**
+     * One shared daemon thread for memory samples, created on first use, rather than a new
+     * executor per call.
+     */
+    private synchronized ExecutorService getMemorySamplerExecutor() {
+        if (memorySamplerExecutor == null || memorySamplerExecutor.isShutdown()) {
+            memorySamplerExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable runnable) {
+                    final Thread thread = new Thread(runnable, "NR_MemorySampler");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+        }
+
+        return memorySamplerExecutor;
     }
 
     public void initApplicationInformation() throws AgentInitializationException {
