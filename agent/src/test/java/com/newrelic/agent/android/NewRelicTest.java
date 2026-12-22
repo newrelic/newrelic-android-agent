@@ -978,7 +978,7 @@ public class NewRelicTest {
         analyticsController.getEventManager().empty();
         NewRelic.setUserId(UUID.randomUUID().toString());
         NewRelic.recordBreadcrumb("Test BreadCrumb");
-        Assert.assertNotEquals(sessionId, NewRelic.currentSessionId());
+        awaitSessionIdChange(sessionId);
 
         sessionId = NewRelic.currentSessionId();
 
@@ -988,12 +988,12 @@ public class NewRelicTest {
 
         Thread.sleep(500);
         NewRelic.setUserId(UUID.randomUUID().toString());
-        Assert.assertNotEquals(sessionId, NewRelic.currentSessionId());
+        awaitSessionIdChange(sessionId);
         sessionId = NewRelic.currentSessionId();
         Thread.sleep(1500);
 
         NewRelic.setUserId(UUID.randomUUID().toString());
-        Assert.assertNotEquals(sessionId, NewRelic.currentSessionId());
+        awaitSessionIdChange(sessionId);
 
         NewRelic.setUserId(UUID.randomUUID().toString());
 
@@ -1878,8 +1878,19 @@ public class NewRelicTest {
                 .orElse(null);
     }
 
+    /**
+     * setUserId() rotates the session from the harvest tick's completion callback on the harvester
+     * thread, so the new session ID is not visible to the caller until that callback has run.
+     */
+    private static void awaitSessionIdChange(String previousSessionId) throws InterruptedException {
+        final long deadline = System.currentTimeMillis() + ASYNC_VERIFY_TIMEOUT_MS;
+        while (previousSessionId.equals(NewRelic.currentSessionId()) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        Assert.assertNotEquals("Should rotate the session", previousSessionId, NewRelic.currentSessionId());
+    }
+
     private void assertCollectorAddressIgnored(String address) {
-        AgentLog originalLog = AgentLogManager.getAgentLog();
         try {
             AgentLog mockLog = Mockito.mock(AgentLog.class);
             AgentLogManager.setAgentLog(mockLog);
@@ -1891,7 +1902,10 @@ public class NewRelicTest {
             Assert.assertTrue("Warning should mention EMPTY", captor.getValue().contains("EMPTY"));
             Assert.assertEquals("Should not change collector host", defaultHost, agentConfiguration.getCollectorHost());
         } finally {
-            AgentLogManager.setAgentLog(originalLog);
+            // getAgentLog() returns the DefaultAgentLog singleton, not its delegate. Passing it back to
+            // setAgentLog() would make the singleton its own impl and recurse forever, so restore the
+            // class baseline from classSetUp() instead.
+            AgentLogManager.setAgentLog(new ConsoleAgentLog());
         }
     }
 
