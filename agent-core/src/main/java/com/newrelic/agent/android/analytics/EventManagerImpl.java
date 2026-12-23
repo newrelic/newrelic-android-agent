@@ -38,6 +38,9 @@ public class EventManagerImpl implements EventManager, EventListener {
     private final AtomicInteger eventsRecorded = new AtomicInteger(0);
     private final AtomicInteger eventsEvicted = new AtomicInteger(0);
     private final AtomicInteger eventsDropped = new AtomicInteger(0);
+    // Overflow/eviction occurrences since the last harvest, reported as one summary warning per harvest
+    private final AtomicInteger overflowedSinceHarvest = new AtomicInteger(0);
+    private final AtomicInteger evictedSinceHarvest = new AtomicInteger(0);
     private final AtomicBoolean transmitRequired = new AtomicBoolean(true);
     private final AtomicReference<EventListener> listener = new AtomicReference<EventListener>(this);
     AtomicReference<EventManager> instance = new AtomicReference<>(null);
@@ -178,41 +181,38 @@ public class EventManagerImpl implements EventManager, EventListener {
             }
 
             if (snapshotSize >= maxEventPoolSize) {
-                try {
-                    if (listener.get().onEventOverflow(event)) {
-                        log.warn("Listener dropped overflow event[" + event.getName() + "]");
+                // No per-event logging here: a full queue hits this path for every event added.
+                // The supportability metrics count each occurrence; logOverflowSummary() reports per harvest.
+                if (listener.get().onEventOverflow(event)) {
+                    log.warn("Listener dropped overflow event[" + event.getName() + "]");
+                    eventsDropped.incrementAndGet();
+                    return false;
+                }
+
+                // Choose a random event to throw away such that the queue size is constant.
+                // This eviction algorithm is based on a similar implementation used by the Ruby agent.
+                // It is designed to give equal probability that new events are stored, to avoid
+                // filling the queue with old events and never evicting, or always evicting and filling
+                // the queue with only new events.
+
+                int index = (int) (Math.random() * eventsRecorded.get());
+                if (index >= maxEventPoolSize) {
+                    if (listener.get().onEventEvicted(event)) {
+                        // Drop the new event
                         eventsDropped.incrementAndGet();
                         return false;
                     }
-
-                    // Choose a random event to throw away such that the queue size is constant.
-                    // This eviction algorithm is based on a similar implementation used by the Ruby agent.
-                    // It is designed to give equal probability that new events are stored, to avoid
-                    // filling the queue with old events and never evicting, or always evicting and filling
-                    // the queue with only new events.
-
-                    int index = (int) (Math.random() * eventsRecorded.get());
-                    if (index >= maxEventPoolSize) {
-                        if (listener.get().onEventEvicted(event)) {
-                            // Drop the new event
-                            eventsDropped.incrementAndGet();
-                            return false;
-                        }
-                    } else {
-                        AnalyticsEvent evicted = events.get().get(index);
-                        if (listener.get().onEventEvicted(evicted)) {
-                            // Drop the event at the random index
-                            events.get().remove(index);
-                            eventsEvicted.incrementAndGet();
-                        }
+                } else {
+                    AnalyticsEvent evicted = events.get().get(index);
+                    if (listener.get().onEventEvicted(evicted)) {
+                        // Drop the event at the random index
+                        events.get().remove(index);
+                        eventsEvicted.incrementAndGet();
                     }
-
-                    // notify the listener
-                    listener.get().onEventQueueSizeExceeded(snapshotSize);
-
-                } finally {
-                    log.debug("Event queue is full, scheduling harvest");
                 }
+
+                // notify the listener
+                listener.get().onEventQueueSizeExceeded(snapshotSize);
             }
 
             if (events.get().add(event)) {
@@ -343,9 +343,21 @@ public class EventManagerImpl implements EventManager, EventListener {
      **/
     Collection<AnalyticsEvent> getQueuedEventsSnapshot() {
         synchronized (events.get()) {
+            logOverflowSummary();
             listener.get().onEventFlush();
             transmitRequired.set(false);
             return events.getAndSet(Collections.synchronizedList(new ArrayList<AnalyticsEvent>(maxEventPoolSize)));
+        }
+    }
+
+    /**
+     * Emit one warning for the events lost to a full queue since the last harvest, then reset.
+     */
+    private void logOverflowSummary() {
+        final int overflowed = overflowedSinceHarvest.getAndSet(0);
+        final int evicted = evictedSinceHarvest.getAndSet(0);
+        if (overflowed > 0 || evicted > 0) {
+            log.warn("Event queue was full: [" + overflowed + "] events overflowed and [" + evicted + "] were evicted since last harvest");
         }
     }
 
@@ -398,7 +410,7 @@ public class EventManagerImpl implements EventManager, EventListener {
      */
     @Override
     public boolean onEventOverflow(AnalyticsEvent event) {
-        log.warn("Event queue overflow adding event [" + event.getName() + "]");
+        overflowedSinceHarvest.incrementAndGet();
         StatsEngine.get().inc(MetricNames.SUPPORTABILITY_EVENT_OVERFLOW);
         transmitRequired.set(true);
         return false;
@@ -413,7 +425,7 @@ public class EventManagerImpl implements EventManager, EventListener {
      */
     @Override
     public boolean onEventEvicted(AnalyticsEvent event) {
-        log.warn("Event [" + event.getName() + "] evicted from queue");
+        evictedSinceHarvest.incrementAndGet();
         StatsEngine.get().inc(MetricNames.SUPPORTABILITY_EVENT_EVICTED);
         transmitRequired.set(true);
         return true;
@@ -427,7 +439,6 @@ public class EventManagerImpl implements EventManager, EventListener {
      */
     @Override
     public void onEventQueueSizeExceeded(int currentQueueSize) {
-        log.warn("Event queue size [" + currentQueueSize + "] exceeded max[" + maxEventPoolSize + "]");
         StatsEngine.get().inc(MetricNames.SUPPORTABILITY_EVENT_QUEUE_SIZE_EXCEEDED);
         transmitRequired.set(true);
     }
