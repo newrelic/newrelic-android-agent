@@ -191,6 +191,10 @@ public class StubAgentImpl implements AgentImpl {
     }
 
     @Override
+    public void sampleMemoryAsync(MemorySampleCallback callback) {
+    }
+
+    @Override
     public boolean updateSavedConnectInformation() {
         return false;
     }

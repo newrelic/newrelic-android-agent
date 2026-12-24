@@ -46,6 +46,18 @@ public class Sampler implements TraceLifecycleAware, Runnable {
     protected static final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(new NamedThreadFactory("Sampler"));
 
 
+    /**
+     * Fills in the process memory statistics. The default reads them in-process with
+     * {@link Debug#getMemoryInfo(Debug.MemoryInfo)} instead of making a binder call to
+     * ActivityManagerService. Replaceable so unit tests can supply values.
+     */
+    public interface MemoryInfoProvider {
+        void populateMemoryInfo(Debug.MemoryInfo memoryInfo);
+    }
+
+    private static final MemoryInfoProvider DEFAULT_MEMORY_INFO_PROVIDER = Debug::getMemoryInfo;
+    private static volatile MemoryInfoProvider memoryInfoProvider = DEFAULT_MEMORY_INFO_PROVIDER;
+
     protected static Sampler sampler;
     protected static boolean cpuSamplingDisabled = false;
 
@@ -267,18 +279,33 @@ public class Sampler implements TraceLifecycleAware, Runnable {
         return sampleMemory(sampler.activityManager);
     }
 
+    public static void setMemoryInfoProvider(MemoryInfoProvider provider) {
+        memoryInfoProvider = (provider != null) ? provider : DEFAULT_MEMORY_INFO_PROVIDER;
+    }
+
+    public static void resetMemoryInfoProvider() {
+        memoryInfoProvider = DEFAULT_MEMORY_INFO_PROVIDER;
+    }
+
+    /**
+     * Retained for source compatibility. The ActivityManager is no longer consulted; the sample
+     * comes from the current {@link MemoryInfoProvider}.
+     */
     public static Sample sampleMemory(ActivityManager activityManager) {
+        return sampleMemory(memoryInfoProvider);
+    }
+
+    public static Sample sampleMemory(MemoryInfoProvider provider) {
         try {
-            final Debug.MemoryInfo[] memInfo = activityManager.getProcessMemoryInfo(PID);
+            final Debug.MemoryInfo memoryInfo = new Debug.MemoryInfo();
+            provider.populateMemoryInfo(memoryInfo);
 
-            if (memInfo.length > 0) {
-                final int totalPss = memInfo[0].getTotalPss();
+            final int totalPss = memoryInfo.getTotalPss();
 
-                if (totalPss >= 0) {
-                    final Sample sample = new Sample(Sample.SampleType.MEMORY);
-                    sample.setSampleValue((double) totalPss / KB_IN_MB);
-                    return sample;
-                }
+            if (totalPss >= 0) {
+                final Sample sample = new Sample(Sample.SampleType.MEMORY);
+                sample.setSampleValue((double) totalPss / KB_IN_MB);
+                return sample;
             }
         } catch (Exception e) {
             log.error("Sample memory failed: " + e.getMessage());

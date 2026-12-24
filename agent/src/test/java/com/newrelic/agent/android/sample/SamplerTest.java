@@ -42,6 +42,7 @@ public class SamplerTest {
 
     @Before
     public void setUp() throws Exception {
+        Sampler.setMemoryInfoProvider(memoryInfo -> memoryInfo.dalvikPss = SpyContext.APP_MEMORY);
         TestSampler.init(context.getContext());
         samplerSpy = spy(TestSampler.sampler);
         testStarted = System.currentTimeMillis();
@@ -49,6 +50,7 @@ public class SamplerTest {
 
     @After
     public void tearDown() throws Exception {
+        Sampler.resetMemoryInfoProvider();
         TestSampler.shutdown();
     }
 
@@ -106,6 +108,31 @@ public class SamplerTest {
         Assert.assertTrue("Should return memory sample", sample.getSampleType().equals(Sample.SampleType.MEMORY));
         Assert.assertTrue("Should return valid sample time", testStarted <= sample.getTimestamp());
         Assert.assertEquals("Should return valid sample value", Double.valueOf(SpyContext.APP_MEMORY / 1024), sample.getSampleValue().asDouble(), 0.1f);
+    }
+
+    @Test
+    public void testSampleMemoryReturnsNullWhenProviderFails() throws Exception {
+        Sampler.setMemoryInfoProvider(memoryInfo -> {
+            throw new IllegalStateException("smaps unavailable");
+        });
+        Assert.assertNull("Should not return a sample", Sampler.sampleMemory((android.app.ActivityManager) null));
+    }
+
+    @Test
+    public void testSampleMemoryReturnsNullForNegativePss() throws Exception {
+        Sampler.setMemoryInfoProvider(memoryInfo -> memoryInfo.dalvikPss = -1);
+        Assert.assertNull("Should not return a sample", Sampler.sampleMemory((android.app.ActivityManager) null));
+    }
+
+    @Test
+    public void testResetMemoryInfoProviderRestoresDefault() throws Exception {
+        Sampler.setMemoryInfoProvider(null);
+        Sampler.setMemoryInfoProvider(memoryInfo -> memoryInfo.dalvikPss = 2048);
+        Assert.assertEquals(2.0, Sampler.sampleMemory((android.app.ActivityManager) null).getSampleValue().asDouble(), 0.001);
+
+        Sampler.resetMemoryInfoProvider();
+        Sampler.setMemoryInfoProvider(memoryInfo -> memoryInfo.dalvikPss = 4096);
+        Assert.assertEquals(4.0, Sampler.sampleMemory((android.app.ActivityManager) null).getSampleValue().asDouble(), 0.001);
     }
 
     @Test

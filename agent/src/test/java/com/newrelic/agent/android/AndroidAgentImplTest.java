@@ -49,6 +49,7 @@ import com.newrelic.agent.android.stats.StatsEngine;
 import com.newrelic.agent.android.test.mock.Providers;
 import com.newrelic.agent.android.tracing.TraceMachine;
 
+import com.newrelic.agent.android.sample.Sampler;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -61,9 +62,16 @@ import org.robolectric.RobolectricTestRunner;
 
 import java.lang.reflect.Field;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(RobolectricTestRunner.class)
 public class AndroidAgentImplTest {
@@ -83,6 +91,7 @@ public class AndroidAgentImplTest {
 
     @Before
     public void setUp() throws Exception {
+        Sampler.setMemoryInfoProvider(memoryInfo -> memoryInfo.dalvikPss = SpyContext.APP_MEMORY);
         spyContext = new SpyContext();
         agentConfig = new AgentConfiguration();
         agentConfig.setApplicationToken(ENABLED_APP_TOKEN_PROD);
@@ -107,6 +116,7 @@ public class AndroidAgentImplTest {
 
     @After
     public void tearDown() throws Exception {
+        Sampler.resetMemoryInfoProvider();
         Agent.stop();
         Agent.setBuildId(null);
         FeatureFlag.disableFeature(FeatureFlag.BackgroundReporting);
@@ -329,6 +339,98 @@ public class AndroidAgentImplTest {
                 environmentInformation.getMemoryUsage() > 0);
         Assert.assertEquals("Memory usage should match expected value",
                 (int) (SpyContext.APP_MEMORY / 1024), environmentInformation.getMemoryUsage());
+    }
+
+    @Test
+    public void sampleMemoryAsyncReportsOnADaemonBackgroundThread() throws Exception {
+        final CountDownLatch reported = new CountDownLatch(1);
+        final AtomicReference<Thread> callbackThread = new AtomicReference<>();
+        final AtomicReference<Double> reportedMb = new AtomicReference<>();
+
+        agentImpl.sampleMemoryAsync(memoryUsageMb -> {
+            callbackThread.set(Thread.currentThread());
+            reportedMb.set(memoryUsageMb);
+            reported.countDown();
+        });
+
+        Assert.assertTrue("Should report a sample", reported.await(2, TimeUnit.SECONDS));
+        Assert.assertNotSame("Should not run on the calling thread", Thread.currentThread(), callbackThread.get());
+        Assert.assertTrue("Should run on a daemon thread", callbackThread.get().isDaemon());
+        Assert.assertEquals((double) (SpyContext.APP_MEMORY / 1024), reportedMb.get(), 0.0);
+    }
+
+    @Test
+    public void sampleMemoryAsyncReusesOneThread() throws Exception {
+        final CountDownLatch reported = new CountDownLatch(2);
+        final Set<Thread> threads = Collections.synchronizedSet(new HashSet<Thread>());
+
+        for (int i = 0; i < 2; i++) {
+            agentImpl.sampleMemoryAsync(memoryUsageMb -> {
+                threads.add(Thread.currentThread());
+                reported.countDown();
+            });
+        }
+
+        Assert.assertTrue("Should report both samples", reported.await(2, TimeUnit.SECONDS));
+        Assert.assertEquals("Should not create a thread per call", 1, threads.size());
+    }
+
+    @Test
+    public void sampleMemoryAsyncSkipsTheCallbackWhenTheSampleIsInvalid() throws Exception {
+        final AtomicInteger callbacks = new AtomicInteger();
+
+        // The provider is read when the queued task runs, so wait for each task to have used its
+        // provider before installing the next one.
+        sampleWith(memoryInfo -> {
+            throw new IllegalStateException("smaps unavailable");
+        }, memoryUsageMb -> callbacks.incrementAndGet());
+
+        sampleWith(memoryInfo -> memoryInfo.dalvikPss = -1, memoryUsageMb -> callbacks.incrementAndGet());
+
+        // a valid sample queued behind them proves the earlier ones have finished
+        final CountDownLatch reported = new CountDownLatch(1);
+        Sampler.setMemoryInfoProvider(memoryInfo -> memoryInfo.dalvikPss = 2048);
+        agentImpl.sampleMemoryAsync(memoryUsageMb -> {
+            callbacks.incrementAndGet();
+            reported.countDown();
+        });
+
+        Assert.assertTrue(reported.await(2, TimeUnit.SECONDS));
+        Assert.assertEquals("Only the valid sample should be reported", 1, callbacks.get());
+    }
+
+    private void sampleWith(Sampler.MemoryInfoProvider provider, AgentImpl.MemorySampleCallback callback) throws InterruptedException {
+        final CountDownLatch providerUsed = new CountDownLatch(1);
+
+        Sampler.setMemoryInfoProvider(memoryInfo -> {
+            providerUsed.countDown();
+            provider.populateMemoryInfo(memoryInfo);
+        });
+        agentImpl.sampleMemoryAsync(callback);
+
+        Assert.assertTrue("Should have taken a sample", providerUsed.await(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void getEnvironmentInformationStaysBoundedWhenMemorySamplingHangs() throws Exception {
+        final CountDownLatch release = new CountDownLatch(1);
+        Sampler.setMemoryInfoProvider(memoryInfo -> {
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+        });
+
+        try {
+            final long start = System.nanoTime();
+            final EnvironmentInformation environmentInformation = agentImpl.getEnvironmentInformation();
+            final long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+            Assert.assertEquals("Should report 0 when the sample times out", 0, environmentInformation.getMemoryUsage());
+            Assert.assertTrue("Should give up after about 100 ms, took " + elapsedMs, elapsedMs < 1000);
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test
