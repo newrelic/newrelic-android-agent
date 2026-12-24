@@ -340,4 +340,98 @@ public class SessionReplayConfigurationTest {
         String deflated = gson.toJson(serialized, SessionReplayConfiguration.class);
         Assert.assertTrue(inflated.equals(deflated));
     }
+
+    @Test
+    public void testAutoStartDefaultsToTrue() {
+        Assert.assertTrue(new SessionReplayConfiguration().isAutoStart());
+    }
+
+    @Test
+    public void testAutoStartParsedFromJson() {
+        Gson plainGson = new GsonBuilder().create();
+
+        SessionReplayConfiguration off = plainGson.fromJson(
+                "{\"enabled\": true, \"auto_start\": false}", SessionReplayConfiguration.class);
+        Assert.assertFalse(off.isAutoStart());
+
+        SessionReplayConfiguration on = plainGson.fromJson(
+                "{\"enabled\": true, \"auto_start\": true}", SessionReplayConfiguration.class);
+        Assert.assertTrue(on.isAutoStart());
+    }
+
+    @Test
+    public void testAutoStartAbsentOrNullIsTrue() {
+        Gson plainGson = new GsonBuilder().create();
+
+        SessionReplayConfiguration absent = plainGson.fromJson(
+                "{\"enabled\": true}", SessionReplayConfiguration.class);
+        Assert.assertTrue(absent.isAutoStart());
+
+        SessionReplayConfiguration nullValue = plainGson.fromJson(
+                "{\"enabled\": true, \"auto_start\": null}", SessionReplayConfiguration.class);
+        Assert.assertTrue(nullValue.isAutoStart());
+    }
+
+    @Test
+    public void testSetConfigurationCopiesAutoStart() {
+        SessionReplayConfiguration live = new SessionReplayConfiguration();
+        SessionReplayConfiguration remote = new SessionReplayConfiguration();
+        remote.setAutoStart(false);
+
+        live.setConfiguration(remote);
+        Assert.assertFalse(live.isAutoStart());
+
+        remote.setAutoStart(true);
+        live.setConfiguration(remote);
+        Assert.assertTrue(live.isAutoStart());
+    }
+
+    @Test
+    public void testEqualsAndHashCodeDistinguishAutoStart() {
+        SessionReplayConfiguration a = new SessionReplayConfiguration();
+        SessionReplayConfiguration b = new SessionReplayConfiguration();
+        Assert.assertEquals(a, b);
+        Assert.assertEquals(a.hashCode(), b.hashCode());
+
+        b.setAutoStart(false);
+        Assert.assertNotEquals(a, b);
+    }
+
+    // The sample seed is always within [0, 100]: a rate of 100.0 always samples, -1.0 never does.
+    private static SessionReplayConfiguration modeConfig(boolean autoStart, double samplingRate, double errorSamplingRate) {
+        SessionReplayConfiguration config = new SessionReplayConfiguration();
+        config.setAutoStart(autoStart);
+        config.setSamplingRate(samplingRate);
+        config.setErrorSamplingRate(errorSamplingRate);
+        return config;
+    }
+
+    @Test
+    public void testResolveStartModeWithAutoStartFollowsSampling() {
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(true, 100.0, 100.0).resolveStartMode(false));
+        Assert.assertEquals(SessionReplayMode.ERROR, modeConfig(true, -1.0, 100.0).resolveStartMode(false));
+        Assert.assertEquals(SessionReplayMode.OFF, modeConfig(true, -1.0, -1.0).resolveStartMode(false));
+    }
+
+    @Test
+    public void testResolveStartModeWithoutAutoStartIgnoresSampling() {
+        Assert.assertEquals("100% sampling must not start a recording",
+                SessionReplayMode.OFF, modeConfig(false, 100.0, 100.0).resolveStartMode(false));
+        Assert.assertEquals("error sampling must not start buffering",
+                SessionReplayMode.OFF, modeConfig(false, -1.0, 100.0).resolveStartMode(false));
+    }
+
+    @Test
+    public void testResolveStartModeKeepsApiStartedRecordingWithoutAutoStart() {
+        // A recording the app started with recordReplay() must survive the harvest-connected re-evaluation
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(false, -1.0, -1.0).resolveStartMode(true));
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(false, 100.0, 100.0).resolveStartMode(true));
+    }
+
+    @Test
+    public void testResolveStartModeKeepsApiStartedRecordingWithAutoStart() {
+        // Same for auto_start=true: a low sampling roll at harvest-connect must not drop it
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(true, -1.0, -1.0).resolveStartMode(true));
+        Assert.assertEquals(SessionReplayMode.FULL, modeConfig(true, -1.0, 100.0).resolveStartMode(true));
+    }
 }
