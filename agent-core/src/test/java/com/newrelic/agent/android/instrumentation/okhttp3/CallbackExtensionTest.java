@@ -12,6 +12,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.newrelic.agent.android.FeatureFlag;
+import com.newrelic.agent.android.distributedtracing.DistributedTracing;
+import com.newrelic.agent.android.distributedtracing.InFlightTraces;
 import com.newrelic.agent.android.instrumentation.TransactionState;
 import com.newrelic.agent.android.test.mock.Providers;
 import com.newrelic.agent.android.test.mock.TestHarvest;
@@ -26,6 +29,8 @@ import org.mockito.Mockito;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.UnknownHostException;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -88,6 +93,73 @@ public class CallbackExtensionTest {
     @After
     public void tearDown() throws Exception {
         testHarvest.shutdownHarvester();
+        InFlightTraces.getInstance().reset();
+        FeatureFlag.enableFeature(FeatureFlag.DistributedTracing);
+    }
+
+    private void startTrace() {
+        FeatureFlag.enableFeature(FeatureFlag.DistributedTracing);
+        InFlightTraces.getInstance().reset();
+        transactionState.setTrace(DistributedTracing.getInstance().startTrace(transactionState));
+        Assert.assertNotNull(InFlightTraces.getInstance().currentTraceAttributes());
+    }
+
+    @Test
+    public void traceIsInFlightWhileTheAppHandlesTheResponseAndEndedAfter() throws Exception {
+        startTrace();
+        final AtomicReference<Map<String, String>> seen = new AtomicReference<>();
+        Mockito.doAnswer(invocation -> {
+            seen.set(InFlightTraces.getInstance().currentTraceAttributes());
+            return null;
+        }).when(mockCallBack).onResponse(Mockito.any(), Mockito.any());
+
+        callbackExtension.onResponse(mockCall, mockResponse);
+
+        Assert.assertTrue("The transaction ended before the app callback ran", transactionState.isComplete());
+        Assert.assertNotNull("The trace must be in flight inside the app callback", seen.get());
+        Assert.assertEquals(transactionState.getTrace().getTraceId(), seen.get().get(DistributedTracing.NR_TRACE_ID_ATTRIBUTE));
+        Assert.assertNull("The trace must end once the callback returns", InFlightTraces.getInstance().currentTraceAttributes());
+    }
+
+    @Test
+    public void traceEndsWhenTheResponseCallbackThrows() throws Exception {
+        startTrace();
+        Mockito.doThrow(new IOException("app failure")).when(mockCallBack).onResponse(Mockito.any(), Mockito.any());
+
+        try {
+            callbackExtension.onResponse(mockCall, mockResponse);
+            Assert.fail("The IOException contract must be preserved");
+        } catch (IOException expected) {
+            // rethrown as before
+        }
+
+        Assert.assertNull(InFlightTraces.getInstance().currentTraceAttributes());
+    }
+
+    @Test
+    public void traceEndsWhenTheResponseCallbackThrowsAnUnexpectedException() throws Exception {
+        startTrace();
+        Mockito.doThrow(new IllegalStateException("app bug")).when(mockCallBack).onResponse(Mockito.any(), Mockito.any());
+
+        callbackExtension.onResponse(mockCall, mockResponse);
+
+        Assert.assertNull(InFlightTraces.getInstance().currentTraceAttributes());
+    }
+
+    @Test
+    public void traceIsInFlightWhileTheAppHandlesAFailureAndEndedAfter() throws Exception {
+        startTrace();
+        final AtomicReference<Map<String, String>> seen = new AtomicReference<>();
+        Mockito.doAnswer(invocation -> {
+            seen.set(InFlightTraces.getInstance().currentTraceAttributes());
+            return null;
+        }).when(mockCallBack).onFailure(Mockito.any(), Mockito.any());
+
+        callbackExtension.onFailure(mockCall, new IOException("Error"));
+
+        Assert.assertTrue(transactionState.isComplete());
+        Assert.assertNotNull("The trace must be in flight inside the app callback", seen.get());
+        Assert.assertNull(InFlightTraces.getInstance().currentTraceAttributes());
     }
 
     @Test
