@@ -110,9 +110,7 @@ public class FileSessionContextStore extends AbstractFileStore<SessionManifest> 
             // Corrupt/unreadable entry: delete it and count, mirroring fetchAllInternal() so a
             // bad dead-session file can't silently yield empty attributes on every AEI lookup.
             log.debug("FileSessionContextStore.get: corrupt entry [" + sessionId + "], deleting: " + e);
-            if (!target.delete()) {
-                log.debug("FileSessionContextStore.get: failed to delete corrupt entry [" + sessionId + "]");
-            }
+            deleteInternal(sessionId); // via the base class so its eviction index forgets the file
             StatsEngine.get().inc(MetricNames.SUPPORTABILITY_SESSION_CONTEXT_CORRUPTED);
             return null;
         }

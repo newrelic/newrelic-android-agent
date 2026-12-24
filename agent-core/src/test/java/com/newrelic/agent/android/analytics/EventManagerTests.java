@@ -7,8 +7,11 @@ package com.newrelic.agent.android.analytics;
 
 import com.newrelic.agent.android.AgentConfiguration;
 import com.newrelic.agent.android.FeatureFlag;
+import com.newrelic.agent.android.logging.AgentLog;
 import com.newrelic.agent.android.logging.AgentLogManager;
 import com.newrelic.agent.android.logging.ConsoleAgentLog;
+import com.newrelic.agent.android.metric.MetricNames;
+import com.newrelic.agent.android.stats.StatsEngine;
 import com.newrelic.agent.android.test.stub.StubAnalyticsAttributeStore;
 
 import org.junit.After;
@@ -649,6 +652,65 @@ public class EventManagerTests implements EventListener {
             FeatureFlag.enableFeature(FeatureFlag.EventPersistence);
             localManager.shutdown();
         }
+    }
+
+    @Test
+    public void fullQueueLogsOneSummaryPerHarvestInsteadOfPerEvent() {
+        final List<String> warnings = new ArrayList<String>();
+        AgentLogManager.setAgentLog(new AgentLog() {
+            @Override public void audit(String message) { }
+            @Override public void debug(String message) { }
+            @Override public void verbose(String message) { }
+            @Override public void info(String message) { }
+            @Override public void warn(String message) { warnings.add(message); }
+            @Override public void error(String message) { }
+            @Override public void error(String message, Throwable cause) { }
+            @Override public int getLevel() { return AgentLog.DEBUG; }
+            @Override public void setLevel(int level) { }
+        });
+
+        try {
+            StatsEngine.reset();
+            EventManagerImpl smallQueue = new EventManagerImpl(2, 60);
+            smallQueue.initialize(agentConfiguration);
+
+            final int overflowing = 5;
+            for (int i = 0; i < 2 + overflowing; i++) {
+                smallQueue.addEvent(new CustomEvent("event-" + i, null));
+            }
+
+            Assert.assertTrue("a full queue must not warn per event: " + warnings, overflowWarnings(warnings).isEmpty());
+
+            // The supportability metrics still count every occurrence
+            Assert.assertEquals(overflowing,
+                    StatsEngine.get().getStatsMap().get(MetricNames.SUPPORTABILITY_EVENT_OVERFLOW).getCount());
+            Assert.assertEquals(overflowing,
+                    StatsEngine.get().getStatsMap().get(MetricNames.SUPPORTABILITY_EVENT_EVICTED).getCount());
+
+            // Harvest takes a snapshot of the queue: one summary, then the window resets
+            smallQueue.empty();
+            List<String> summaries = overflowWarnings(warnings);
+            Assert.assertEquals(warnings.toString(), 1, summaries.size());
+            Assert.assertTrue(summaries.get(0), summaries.get(0).contains("[" + overflowing + "] events overflowed"));
+            Assert.assertTrue(summaries.get(0), summaries.get(0).contains("[" + overflowing + "] were evicted"));
+
+            smallQueue.empty();
+            Assert.assertEquals("no new overflow since last harvest, so no new summary", 1, overflowWarnings(warnings).size());
+
+            smallQueue.shutdown();
+        } finally {
+            AgentLogManager.setAgentLog(log);
+        }
+    }
+
+    private static List<String> overflowWarnings(List<String> warnings) {
+        List<String> matching = new ArrayList<String>();
+        for (String warning : warnings) {
+            if (warning.contains("overflow") || warning.contains("evicted")) {
+                matching.add(warning);
+            }
+        }
+        return matching;
     }
 
     @Override
