@@ -21,7 +21,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -51,6 +52,14 @@ public abstract class AbstractFileStore<T> {
     private final String tag;
     private final String evictMetric;
     private final String corruptMetric;
+
+    /**
+     * Safe file names (minus {@link #FILE_SUFFIX}), oldest first. Lets an at-cap write evict without
+     * re-listing and re-sorting the directory. Built lazily by one mtime sort on the first at-cap
+     * write; {@code null} until then, and again after {@link #clearInternal()}. Only touched from
+     * the {@code synchronized *Internal} methods.
+     */
+    private LinkedHashSet<String> evictionOrder;
 
     protected AbstractFileStore(Context context, String dirName, int maxCount,
                                 String evictMetric, String corruptMetric, String tag) {
@@ -96,7 +105,13 @@ public abstract class AbstractFileStore<T> {
             if (!target.exists()) {
                 evictUntilUnderCap();
             }
-            return writeAtomic(safeName, serialize(entry));
+            final boolean written = writeAtomic(safeName, serialize(entry));
+            if (written && evictionOrder != null) {
+                // Re-adding an existing name moves it to the end, matching the mtime bump of an overwrite
+                evictionOrder.remove(safeName);
+                evictionOrder.add(safeName);
+            }
+            return written;
         } catch (Exception e) {
             log.error(tag + ".storeInternal: ", e);
             return false;
@@ -123,6 +138,7 @@ public abstract class AbstractFileStore<T> {
                 if (!f.delete()) {
                     log.debug(tag + ": failed to delete corrupt file [" + f.getName() + "]");
                 }
+                forgetFile(f.getName());
                 if (corruptMetric != null) {
                     StatsEngine.get().inc(corruptMetric);
                 }
@@ -139,13 +155,19 @@ public abstract class AbstractFileStore<T> {
         if (rawKey == null || rawKey.isEmpty()) {
             return;
         }
-        final File target = new File(dir, safeFilename(rawKey) + FILE_SUFFIX);
+        final String safeName = safeFilename(rawKey);
+        final File target = new File(dir, safeName + FILE_SUFFIX);
         if (target.exists() && !target.delete()) {
             log.debug(tag + ".deleteInternal: failed to delete [" + target.getName() + "]");
+        }
+        if (evictionOrder != null) {
+            evictionOrder.remove(safeName);
         }
     }
 
     protected final synchronized void clearInternal() {
+        // Rebuilt from disk on the next at-cap write; cheaper than proving every delete below succeeded
+        evictionOrder = null;
         final File[] all = dir.listFiles();
         if (all == null) {
             return;
@@ -217,22 +239,41 @@ public abstract class AbstractFileStore<T> {
         if (maxCount == Integer.MAX_VALUE) {
             return;
         }
-        File[] files = listStoreFiles();
-        if (files.length < maxCount) {
-            return;
+        if (evictionOrder == null) {
+            final File[] files = listStoreFiles();
+            if (files.length < maxCount) {
+                return;
+            }
+            sortByLastModified(files);
+            evictionOrder = new LinkedHashSet<>(files.length * 2);
+            for (File f : files) {
+                evictionOrder.add(stripSuffix(f.getName()));
+            }
         }
-        sortByLastModified(files);
-        int i = 0;
-        while (files.length - i >= maxCount && i < files.length) {
-            if (files[i].delete()) {
+        final Iterator<String> oldestFirst = evictionOrder.iterator();
+        while (evictionOrder.size() >= maxCount && oldestFirst.hasNext()) {
+            final File victim = new File(dir, oldestFirst.next() + FILE_SUFFIX);
+            oldestFirst.remove();
+            if (victim.delete()) {
                 if (evictMetric != null) {
                     StatsEngine.get().inc(evictMetric);
                 }
             } else {
-                log.debug(tag + ".evictUntilUnderCap: failed to delete [" + files[i].getName() + "]");
+                log.debug(tag + ".evictUntilUnderCap: failed to delete [" + victim.getName() + "]");
             }
-            i++;
         }
+    }
+
+    private void forgetFile(String fileName) {
+        if (evictionOrder != null) {
+            evictionOrder.remove(stripSuffix(fileName));
+        }
+    }
+
+    private static String stripSuffix(String fileName) {
+        return fileName.endsWith(FILE_SUFFIX)
+                ? fileName.substring(0, fileName.length() - FILE_SUFFIX.length())
+                : fileName;
     }
 
     /**
@@ -316,11 +357,7 @@ public abstract class AbstractFileStore<T> {
 
     private T parseFile(File f) throws Exception {
         final String json = Streams.slurpString(f, StandardCharsets.UTF_8.name());
-        final String name = f.getName();
-        final String key = name.endsWith(FILE_SUFFIX)
-                ? name.substring(0, name.length() - FILE_SUFFIX.length())
-                : name;
-        return deserialize(key, json);
+        return deserialize(stripSuffix(f.getName()), json);
     }
 
     /**
