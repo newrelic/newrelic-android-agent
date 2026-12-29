@@ -10,12 +10,16 @@ import androidx.annotation.Nullable;
 import com.newrelic.agent.android.AgentConfiguration;
 import com.newrelic.agent.android.FeatureFlag;
 import com.newrelic.agent.android.NewRelic;
+import com.newrelic.agent.android.NullAgentImpl;
 import com.newrelic.agent.android.SpyContext;
+import com.newrelic.agent.android.analytics.AnalyticsAttribute;
+import com.newrelic.agent.android.analytics.AnalyticsControllerImpl;
 import com.newrelic.agent.android.logging.AgentLog;
 import com.newrelic.agent.android.logging.AgentLogManager;
 import com.newrelic.agent.android.logging.ConsoleAgentLog;
 import com.newrelic.agent.android.metric.MetricNames;
 import com.newrelic.agent.android.stats.StatsEngine;
+import com.newrelic.agent.android.test.stub.StubAnalyticsAttributeStore;
 import com.newrelic.agent.android.util.Streams;
 
 import org.junit.After;
@@ -35,7 +39,11 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 
 @RunWith(RobolectricTestRunner.class)
@@ -190,6 +198,96 @@ public class NativeReportingTest {
         }
 
         Assert.assertTrue(statsEngineContains(MetricNames.SUPPORTABILITY_NDK_ROOTED_DEVICE));
+    }
+
+    @Test
+    public void rootCheckDoesNotBlockTheCallingThread() throws Exception {
+        // NR-667844: the root check shells out to `mount` and took 67-95 ms on the thread that
+        // called NewRelic.start(). It must run elsewhere and must not be waited on.
+        final CountDownLatch checkStarted = new CountDownLatch(1);
+        final CountDownLatch releaseCheck = new CountDownLatch(1);
+        final AtomicReference<Thread> checkThread = new AtomicReference<>();
+
+        final Future<?> pending = NativeReporting.checkRootedAsync(() -> {
+            checkThread.set(Thread.currentThread());
+            checkStarted.countDown();
+            try {
+                releaseCheck.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+            return false;
+        });
+
+        try {
+            // Returning here, while the check is still blocked, is the assertion.
+            Assert.assertTrue(checkStarted.await(10, TimeUnit.SECONDS));
+            Assert.assertFalse(pending.isDone());
+            Assert.assertNotSame(Thread.currentThread(), checkThread.get());
+            Assert.assertTrue(checkThread.get().getName().startsWith("NR_NativeReporting-"));
+        } finally {
+            releaseCheck.countDown();
+        }
+        pending.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    public void rootedDeviceAttributeIsSetWhenCheckCompletes() throws Exception {
+        final AgentConfiguration config = new AgentConfiguration();
+        config.setEnableAnalyticsEvents(true);
+        config.setAnalyticsAttributeStore(new StubAnalyticsAttributeStore());
+        AnalyticsControllerImpl.shutdown();
+        AnalyticsControllerImpl.initialize(config, new NullAgentImpl());
+
+        try {
+            NativeReporting.checkRootedAsync(() -> true).get(10, TimeUnit.SECONDS);
+
+            final AnalyticsAttribute attribute = AnalyticsControllerImpl.getInstance()
+                    .getAttribute(AnalyticsAttribute.NATIVE_ROOTED_DEVICE_ATTRIBUTE);
+            Assert.assertNotNull(attribute);
+            Assert.assertTrue(attribute.getBooleanValue());
+        } finally {
+            AnalyticsControllerImpl.shutdown();
+        }
+    }
+
+    @Test
+    public void rootedDeviceAttributeIsNotSetOnUnrootedDevice() throws Exception {
+        final AgentConfiguration config = new AgentConfiguration();
+        config.setEnableAnalyticsEvents(true);
+        config.setAnalyticsAttributeStore(new StubAnalyticsAttributeStore());
+        AnalyticsControllerImpl.shutdown();
+        AnalyticsControllerImpl.initialize(config, new NullAgentImpl());
+
+        try {
+            NativeReporting.checkRootedAsync(() -> false).get(10, TimeUnit.SECONDS);
+
+            Assert.assertNull(AnalyticsControllerImpl.getInstance()
+                    .getAttribute(AnalyticsAttribute.NATIVE_ROOTED_DEVICE_ATTRIBUTE));
+        } finally {
+            AnalyticsControllerImpl.shutdown();
+        }
+    }
+
+    @Test
+    public void rootCheckFailureStaysOffTheHostApp() throws Exception {
+        // A throwable escaping the worker thread reaches the host app's uncaught exception
+        // handler and crashes it, including the LinkageError cases from NR-641986.
+        final AtomicReference<Throwable> uncaught = new AtomicReference<>();
+        final Thread.UncaughtExceptionHandler original = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> uncaught.set(e));
+
+        try {
+            NativeReporting.checkRootedAsync(() -> {
+                throw new NullPointerException("RootBeer reading mount output");
+            }).get(10, TimeUnit.SECONDS);
+            NativeReporting.checkRootedAsync(() -> {
+                throw new NoSuchMethodError("AgentNDK.isRooted()");
+            }).get(10, TimeUnit.SECONDS);
+
+            Assert.assertNull(uncaught.get());
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(original);
+        }
     }
 
     @Test

@@ -24,6 +24,7 @@ import com.newrelic.agent.android.metric.MetricNames;
 import com.newrelic.agent.android.sessioncontext.SessionContextStore;
 import com.newrelic.agent.android.sessioncontext.SessionManifest;
 import com.newrelic.agent.android.stats.StatsEngine;
+import com.newrelic.agent.android.util.NamedThreadFactory;
 
 import org.json.JSONObject;
 
@@ -31,12 +32,24 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 public class NativeReporting extends HarvestAdapter {
     protected static final AgentLog log = AgentLogManager.getAgentLog();
     protected static AtomicReference<NativeReporting> instance = new AtomicReference<>(null);
     protected static AtomicReference<AgentNDK> agentNdk = new AtomicReference<>(null);
+
+    // Background work for native reporting that must stay off the thread that called
+    // NewRelic.start(), currently the root check. One thread at most, so a burst of foreground
+    // transitions queues behind the work in flight rather than piling up, and no thread is kept
+    // alive once it is done. Raise the maximum pool size here if more work needs to run concurrently.
+    static final ThreadPoolExecutor nativeReportingExecutor = new ThreadPoolExecutor(0, 1,
+            5, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), new NamedThreadFactory("NativeReporting"));
 
     protected final NativeReportListener nativeReportListener;
 
@@ -111,11 +124,39 @@ public class NativeReporting extends HarvestAdapter {
             } catch (Exception e) {
                 log.error(e.toString());
             }
-            boolean isRooted = isRooted();
-            if (isRooted)
-                NewRelic.setAttribute(AnalyticsAttribute.NATIVE_ROOTED_DEVICE_ATTRIBUTE, isRooted);
+            checkRootedAsync(NativeReporting::isRooted);
         } else {
             log.error("CrashReporter: Must first initialize native module.");
+        }
+    }
+
+    /**
+     * Runs the root check off the calling thread and sets the {@code rootedDevice} attribute when it
+     * finds the device rooted. The check constructs RootBeer and shells out to {@code mount}, which
+     * took 67-95 ms on the thread that called {@code NewRelic.start()} (NR-667844). Nothing waits on
+     * the result, so start() does not either.
+     * <p>
+     * Anything the check throws is contained here: an uncaught exception on this thread would reach
+     * the host app's uncaught exception handler and crash it.
+     *
+     * @param rootCheck the check to run; {@link #isRooted()} in production
+     * @return the pending task, for tests
+     */
+    static Future<?> checkRootedAsync(final BooleanSupplier rootCheck) {
+        try {
+            return nativeReportingExecutor.submit(() -> {
+                try {
+                    if (rootCheck.getAsBoolean()) {
+                        NewRelic.setAttribute(AnalyticsAttribute.NATIVE_ROOTED_DEVICE_ATTRIBUTE, true);
+                    }
+                } catch (Throwable t) {
+                    log.error("NativeReporting: root check failed: " + t);
+                }
+            });
+        } catch (RuntimeException e) {
+            // e.g. RejectedExecutionException; the attribute is best-effort
+            log.error("NativeReporting: unable to schedule root check: " + e);
+            return null;
         }
     }
 
