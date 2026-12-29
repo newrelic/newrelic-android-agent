@@ -31,26 +31,38 @@ public class CallbackExtension implements Callback {
 
     @Override
     public void onFailure(Request request, IOException e) {
-        error(e);
+        // Logs the app writes in its callback still belong to this request's trace
+        transactionState.holdInFlightTrace();
         try {
-            impl.onFailure(request, e);
-        } catch (Exception callbackException) {
-            // Protect against exceptions thrown by the application's callback implementation
-            log.error("Exception in application callback onFailure: " + callbackException.getMessage(), callbackException);
+            error(e);
+            try {
+                impl.onFailure(request, e);
+            } catch (Exception callbackException) {
+                // Protect against exceptions thrown by the application's callback implementation
+                log.error("Exception in application callback onFailure: " + callbackException.getMessage(), callbackException);
+            }
+        } finally {
+            transactionState.releaseHeldInFlightTrace();
         }
     }
 
     @Override
     public void onResponse(Response response) throws IOException {
-        response = checkResponse(response);
+        // Logs the app writes while it processes the response still belong to this request's trace
+        transactionState.holdInFlightTrace();
         try {
-            impl.onResponse(response);
-        } catch (IOException ioException) {
-            // Re-throw IOException as per the method signature contract
-            throw ioException;
-        } catch (Exception callbackException) {
-            // Protect against unexpected exceptions thrown by the application's callback implementation
-            log.error("Exception in application callback onResponse: " + callbackException.getMessage(), callbackException);
+            response = checkResponse(response);
+            try {
+                impl.onResponse(response);
+            } catch (IOException ioException) {
+                // Re-throw IOException as per the method signature contract
+                throw ioException;
+            } catch (Exception callbackException) {
+                // Protect against unexpected exceptions thrown by the application's callback implementation
+                log.error("Exception in application callback onResponse: " + callbackException.getMessage(), callbackException);
+            }
+        } finally {
+            transactionState.releaseHeldInFlightTrace();
         }
     }
 
