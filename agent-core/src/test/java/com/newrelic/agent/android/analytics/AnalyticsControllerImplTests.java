@@ -7,11 +7,13 @@ package com.newrelic.agent.android.analytics;
 
 import com.newrelic.agent.android.Agent;
 import com.newrelic.agent.android.AgentConfiguration;
+import com.newrelic.agent.android.AgentImpl;
 import com.newrelic.agent.android.sessioncontext.SessionContextStore;
 import com.newrelic.agent.android.sessioncontext.SessionManifest;
 import com.newrelic.agent.android.FeatureFlag;
 import com.newrelic.agent.android.harvest.DeviceInformation;
 import com.newrelic.agent.android.harvest.DataToken;
+import com.newrelic.agent.android.harvest.EnvironmentInformation;
 import com.newrelic.agent.android.harvest.Harvest;
 import com.newrelic.agent.android.harvest.HarvestData;
 import com.newrelic.agent.android.harvest.Harvester;
@@ -1401,6 +1403,44 @@ public class AnalyticsControllerImplTests {
         protected Harvester getHarvester() {
             return new HarvesterStub();
         }
+    }
+
+    @Test
+    public void memUsageStartsAtZeroAndIsFilledInWhenTheSampleArrives() {
+        final AtomicReference<AgentImpl.MemorySampleCallback> sampleCallback = new AtomicReference<>();
+        final StubAgentImpl agentImpl = new StubAgentImpl() {
+            @Override
+            public void sampleMemoryAsync(MemorySampleCallback callback) {
+                sampleCallback.set(callback);
+            }
+        };
+
+        AnalyticsControllerImpl.initialize(config, agentImpl);
+
+        Assert.assertNotNull("Should request a memory sample", sampleCallback.get());
+        Assert.assertEquals("Should start at 0 without waiting for the sample",
+                0.0, controller.getAttribute(AnalyticsAttribute.MEM_USAGE_MB_ATTRIBUTE).getDoubleValue(), 0.0);
+
+        sampleCallback.get().onMemorySample(123.0);
+
+        Assert.assertEquals("Should be updated when the sample arrives",
+                123.0, controller.getAttribute(AnalyticsAttribute.MEM_USAGE_MB_ATTRIBUTE).getDoubleValue(), 0.0);
+    }
+
+    @Test
+    public void initializeDoesNotCallGetEnvironmentInformation() {
+        final AtomicInteger environmentInformationCalls = new AtomicInteger();
+        final StubAgentImpl agentImpl = new StubAgentImpl() {
+            @Override
+            public EnvironmentInformation getEnvironmentInformation() {
+                environmentInformationCalls.incrementAndGet();
+                return super.getEnvironmentInformation();
+            }
+        };
+
+        AnalyticsControllerImpl.initialize(config, agentImpl);
+
+        Assert.assertEquals("Startup must not take the blocking environment path", 0, environmentInformationCalls.get());
     }
 
     private static class InMemorySessionContextStore implements SessionContextStore {

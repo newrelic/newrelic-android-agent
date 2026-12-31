@@ -137,7 +137,8 @@ public class AnalyticsAttribute {
 
     private String name;
     private String stringValue;
-    private double doubleValue;
+    // written by the memory sampler thread after construction (memUsageMb)
+    private volatile double doubleValue;
     private boolean isPersistent;
     private AttributeDataType attributeDataType;
 

@@ -17,7 +17,6 @@ import com.newrelic.agent.android.stats.StatsEngine;
 import com.newrelic.agent.android.harvest.ApplicationInformation;
 import com.newrelic.agent.android.harvest.DataToken;
 import com.newrelic.agent.android.harvest.DeviceInformation;
-import com.newrelic.agent.android.harvest.EnvironmentInformation;
 import com.newrelic.agent.android.harvest.Harvest;
 import com.newrelic.agent.android.harvest.HarvestAdapter;
 import com.newrelic.agent.android.harvest.HarvestConfiguration;
@@ -195,8 +194,6 @@ public class AnalyticsControllerImpl extends HarvestAdapter implements Analytics
             systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.OS_VERSION_ATTRIBUTE, "undefined"));
         }
 
-        EnvironmentInformation environmentInformation = this.agentImpl.getEnvironmentInformation();
-
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.OS_NAME_ATTRIBUTE, deviceInformation.getOsName()));
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.OS_BUILD_ATTRIBUTE, deviceInformation.getOsBuild()));
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.DEVICE_MANUFACTURER_ATTRIBUTE, deviceInformation.getManufacturer()));
@@ -204,7 +201,11 @@ public class AnalyticsControllerImpl extends HarvestAdapter implements Analytics
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.UUID_ATTRIBUTE, deviceInformation.getDeviceId()));
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.CARRIER_ATTRIBUTE, agentImpl.getNetworkCarrier()));
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.NEW_RELIC_VERSION_ATTRIBUTE, deviceInformation.getAgentVersion()));
-        systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.MEM_USAGE_MB_ATTRIBUTE, (float) environmentInformation.getMemoryUsage()));
+
+        // Sampling memory can take a while on slow devices, so don't make start() wait for it. The
+        // attribute starts at 0 and is filled in once the sample arrives.
+        final AnalyticsAttribute memUsageAttribute = new AnalyticsAttribute(AnalyticsAttribute.MEM_USAGE_MB_ATTRIBUTE, 0.0f);
+        systemAttributes.add(memUsageAttribute);
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.SESSION_ID_ATTRIBUTE, agentConfiguration.getSessionID(), false));
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.PROCESS_ID_ATTRIBUTE,agentImpl.getCurrentProcessId(), false));
         systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.APPLICATION_PLATFORM_ATTRIBUTE, agentConfiguration.getApplicationFramework().toString()));
@@ -220,6 +221,8 @@ public class AnalyticsControllerImpl extends HarvestAdapter implements Analytics
                 systemAttributes.add(new AnalyticsAttribute(AnalyticsAttribute.APP_BUILD_ATTRIBUTE, appBuildString));
             }
         }
+
+        agentImpl.sampleMemoryAsync(memUsageAttribute::setDoubleValue);
     }
 
     /**
