@@ -45,6 +45,8 @@ import com.newrelic.agent.android.metric.MetricNames;
 import com.newrelic.agent.android.metric.MetricStore;
 import com.newrelic.agent.android.sessionReplay.SessionReplay;
 import com.newrelic.agent.android.sessionReplay.SessionReplayConfiguration;
+import com.newrelic.agent.android.sessionReplay.SessionReplayMode;
+import com.newrelic.agent.android.sessionReplay.SessionReplayReporter;
 import com.newrelic.agent.android.stats.StatsEngine;
 import com.newrelic.agent.android.test.mock.Providers;
 import com.newrelic.agent.android.tracing.TraceMachine;
@@ -375,11 +377,170 @@ public class AndroidAgentImplTest {
      * copies the harvest response's SessionReplayConfiguration over the live one in place).
      */
     private void enableSessionReplayDeterministically() {
+        enableSessionReplayDeterministically(true);
+    }
+
+    private void enableSessionReplayDeterministically(boolean autoStart) {
+        enableSessionReplayDeterministically(autoStart, 100.0, 100.0);
+    }
+
+    // Sample seed is always in [0, 100]: a rate of 100.0 always samples, -1.0 never does.
+    private void enableSessionReplayDeterministically(boolean autoStart, double samplingRate, double errorSamplingRate) {
         SessionReplayConfiguration srConfig = spy(agentConfig.getSessionReplayConfiguration());
         doNothing().when(srConfig).setConfiguration(any());
         srConfig.setEnabled(true);
-        srConfig.setSamplingRate(100.0);
+        srConfig.setSamplingRate(samplingRate);
+        srConfig.setErrorSamplingRate(errorSamplingRate);
+        srConfig.setAutoStart(autoStart);
         agentConfig.setSessionReplayConfiguration(srConfig);
+    }
+
+    /**
+     * recordReplay() and pauseReplay() read the static AgentConfiguration, not this test's
+     * agentConfig, while the launch, harvest-connected and session-restart paths read agentConfig.
+     * Points the singleton at the test's config for the duration of {@code body}.
+     */
+    private void withSingletonSessionReplayConfig(ThrowingBody body) throws Exception {
+        final AgentConfiguration singleton = AgentConfiguration.getInstance();
+        final SessionReplayConfiguration original = singleton.getSessionReplayConfiguration();
+        singleton.setSessionReplayConfiguration(agentConfig.getSessionReplayConfiguration());
+        try {
+            body.run();
+        } finally {
+            singleton.setSessionReplayConfiguration(original);
+        }
+    }
+
+    private interface ThrowingBody {
+        void run() throws Exception;
+    }
+
+    @Test
+    public void autoStartFalse_recordReplayStaysOnAcrossHarvestConnect_andStopsAtSessionRestart() throws Exception {
+        // NR-527703: an app that calls recordReplay() from Application.onCreate must not lose the
+        // recording when the connect completes a few seconds later, and the manual start lasts
+        // for this session only.
+        enableSessionReplayDeterministically(false);
+        agentStart();
+
+        withSingletonSessionReplayConfig(() -> {
+            Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
+            Assert.assertEquals(SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+            Assert.assertNotNull("recordReplay() must set hasReplay",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
+
+            agentImpl.onHarvestConnected();
+            Assert.assertEquals("a manual recording must survive the harvest-connected re-evaluation",
+                    SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+            Assert.assertTrue(SessionReplay.isReplayRecording());
+            Assert.assertNotNull("hasReplay must stay set while the recording continues",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
+
+            agentImpl.onSessionRestarted();
+            Assert.assertFalse("the manual start must not carry into the next session",
+                    SessionReplay.isReplayRecording());
+            Assert.assertEquals(SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+            Assert.assertNull("hasReplay must not carry into a new session that does not record",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
+        });
+    }
+
+    @Test
+    public void autoStartTrue_recordReplayStaysOnAcrossHarvestConnectEvenWhenNotSampled() throws Exception {
+        // With auto_start=true a low sampling roll at harvest-connect must not drop a recording
+        // the app asked for.
+        enableSessionReplayDeterministically(true, -1.0, -1.0);
+        agentStart();
+        Assert.assertFalse("Precondition: an unsampled launch does not record", SessionReplay.isReplayRecording());
+        Assert.assertNull("an unsampled launch must not set hasReplay either",
+                AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
+
+        withSingletonSessionReplayConfig(() -> {
+            Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
+
+            agentImpl.onHarvestConnected();
+
+            Assert.assertEquals("a manual recording must survive the harvest-connected re-roll",
+                    SessionReplayMode.FULL, SessionReplay.getCurrentMode());
+        });
+    }
+
+    @Test
+    public void autoStartFalse_pauseReplayIsNotUndoneByHarvestConnect() throws Exception {
+        // The API flag must not outlive the app asking to stop.
+        enableSessionReplayDeterministically(false);
+        agentStart();
+
+        withSingletonSessionReplayConfig(() -> {
+            Assert.assertTrue(AndroidAgentImpl.recordReplay());
+            Assert.assertTrue("pauseReplay() must stop the recording", AndroidAgentImpl.pauseReplay());
+
+            agentImpl.onHarvestConnected();
+
+            Assert.assertFalse("harvest-connect must not resume a recording the app paused",
+                    SessionReplay.isReplayRecording());
+            Assert.assertEquals(SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+            Assert.assertNotNull("hasReplay stays true for the rest of a session that recorded, even after pauseReplay()",
+                    AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
+        });
+    }
+
+    @Test
+    public void autoStartTrue_withFullSampling_startsSessionReplayOnLaunch() throws Exception {
+        // Control for the auto_start=false test below: identical setup, only autoStart differs.
+        enableSessionReplayDeterministically(true);
+
+        agentStart();
+
+        Assert.assertTrue("Session Replay must record on launch when auto_start is true and sampling is 100%",
+                SessionReplay.isReplayRecording());
+        Assert.assertNotNull("hasReplay must be set when the session records",
+                AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
+    }
+
+    @Test
+    public void autoStartFalse_withFullSampling_doesNotStartSessionReplayOnLaunch() throws Exception {
+        // NR-527703: auto_start=false suppresses the automatic start and ignores the sampling rate,
+        // so even at 100% nothing records until the app calls recordReplay().
+        enableSessionReplayDeterministically(false);
+
+        agentStart();
+
+        Assert.assertFalse("Session Replay must not record on launch when auto_start is false, even at 100% sampling",
+                SessionReplay.isReplayRecording());
+        Assert.assertEquals("Session Replay must stay OFF when auto_start is false",
+                SessionReplayMode.OFF, SessionReplay.getCurrentMode());
+        Assert.assertNull("hasReplay must not be set on a session that does not record",
+                AnalyticsControllerImpl.getInstance().getAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED));
+    }
+
+    @Test
+    public void recordReplay_afterAutoStartFalseLaunch_createsSessionReplayReporter() throws Exception {
+        // NR-527703: with auto_start=false the launch mode is OFF, so the launch path never calls
+        // ensureSessionReplayReporterInitialized(). On a fresh install nothing else creates the
+        // reporter either, so a recordReplay() that only starts the recorder captures frames that
+        // SessionReplayReporter.reportSessionReplayData() then drops ("not initialized").
+        enableSessionReplayDeterministically(false);
+        agentStart();
+
+        // recordReplay() reads the static AgentConfiguration, not this test's agentConfig.
+        final AgentConfiguration singleton = AgentConfiguration.getInstance();
+        final SessionReplayConfiguration originalConfig = singleton.getSessionReplayConfiguration();
+        singleton.setSessionReplayConfiguration(agentConfig.getSessionReplayConfiguration());
+
+        try {
+            // Fresh-install state: no reporter was created at boot.
+            SessionReplayReporter.shutdown();
+            Assert.assertNull("Precondition: no reporter before recordReplay()", SessionReplayReporter.getInstance());
+
+            Assert.assertTrue("recordReplay() must start recording", AndroidAgentImpl.recordReplay());
+
+            Assert.assertNotNull("recordReplay() must create the reporter, or recorded frames are dropped at harvest",
+                    SessionReplayReporter.getInstance());
+        } finally {
+            SessionReplayReporter.shutdown();
+            singleton.setSessionReplayConfiguration(originalConfig);
+        }
     }
 
     @Ignore

@@ -39,6 +39,9 @@ public class SessionReplayConfiguration {
     @SerializedName("mask_all_images")
     private boolean maskAllImages;
 
+    @SerializedName("auto_start")
+    private boolean autoStart;
+
     @SerializedName("custom_masking_rules")
     private List<CustomMaskingRule> customMaskingRules;
 
@@ -77,6 +80,7 @@ public class SessionReplayConfiguration {
         this.maskUserInputText = true;
         this.maskAllUserTouches = false;
         this.maskAllImages = true;
+        this.autoStart = true;
         this.customMaskingRules = new ArrayList<>();
         this.textMaskingStrategy = TextMaskingStrategy.MASK_ALL_TEXT;
     }
@@ -103,6 +107,18 @@ public class SessionReplayConfiguration {
 
     public void setErrorSamplingRate(double errorSamplingRate) {
         this.errorSamplingRate = errorSamplingRate;
+    }
+
+    /**
+     * @return false when the collector asked for manual start only: the agent must not start
+     * Session Replay on its own and waits for NewRelic.recordReplay(). Defaults to true.
+     */
+    public boolean isAutoStart() {
+        return autoStart;
+    }
+
+    public void setAutoStart(boolean autoStart) {
+        this.autoStart = autoStart;
     }
 
     public String getMode() {
@@ -239,6 +255,35 @@ public class SessionReplayConfiguration {
         return sampleSeed <= errorSamplingRate;
     }
 
+    /**
+     * Decides which mode a session starts in.
+     * <p>
+     * A recording the app requested through NewRelic.recordReplay() always wins, whatever
+     * auto_start and the sampling rates say. The harvest-connected re-evaluation runs a few
+     * seconds after launch and re-rolls the sampling, and it must not stop a recording the app
+     * started from Application.onCreate.
+     * <p>
+     * Otherwise, with auto_start true the sampling seed picks FULL, ERROR or OFF. With auto_start
+     * false nothing starts on its own: the mode is OFF until the app calls recordReplay().
+     *
+     * @param startedByApi true if the app requested the current recording through recordReplay()
+     */
+    public SessionReplayMode resolveStartMode(boolean startedByApi) {
+        if (startedByApi) {
+            return SessionReplayMode.FULL;
+        }
+        if (!autoStart) {
+            return SessionReplayMode.OFF;
+        }
+        if (isSampled()) {
+            return SessionReplayMode.FULL;
+        }
+        if (isErrorSampled()) {
+            return SessionReplayMode.ERROR;
+        }
+        return SessionReplayMode.OFF;
+    }
+
 
 
     /**
@@ -279,6 +324,7 @@ public class SessionReplayConfiguration {
                 maskUserInputText == that.maskUserInputText &&
                 maskAllUserTouches == that.maskAllUserTouches &&
                 maskAllImages == that.maskAllImages &&
+                autoStart == that.autoStart &&
                 Objects.equals(mode, that.mode) &&
                 Objects.equals(customMaskingRules, that.customMaskingRules) &&
                 textMaskingStrategy == that.textMaskingStrategy;
@@ -287,7 +333,7 @@ public class SessionReplayConfiguration {
     @Override
     public int hashCode() {
         return Objects.hash(enabled, samplingRate, errorSamplingRate, mode, maskApplicationText, 
-                maskUserInputText, maskAllUserTouches, maskAllImages, customMaskingRules, textMaskingStrategy);
+                maskUserInputText, maskAllUserTouches, maskAllImages, autoStart, customMaskingRules, textMaskingStrategy);
     }
 
     public void setConfiguration(SessionReplayConfiguration sessionReplayConfiguration) {
@@ -300,6 +346,7 @@ public class SessionReplayConfiguration {
             maskUserInputText = sessionReplayConfiguration.maskUserInputText;
             maskAllUserTouches = sessionReplayConfiguration.maskAllUserTouches;
             maskAllImages = sessionReplayConfiguration.maskAllImages;
+            autoStart = sessionReplayConfiguration.autoStart;
             customMaskingRules = new ArrayList<>(sessionReplayConfiguration.customMaskingRules);
             textMaskingStrategy = sessionReplayConfiguration.textMaskingStrategy;
         }
@@ -365,7 +412,7 @@ public class SessionReplayConfiguration {
 
     @Override
     public String toString() {
-        return "MobileSessionReplayConfiguration{" +
+        return "SessionReplayConfiguration{" +
                 "enabled=" + enabled +
                 ", samplingRate=" + samplingRate +
                 ", errorSamplingRate=" + errorSamplingRate +
@@ -374,6 +421,7 @@ public class SessionReplayConfiguration {
                 ", maskUserInputText=" + maskUserInputText +
                 ", maskAllUserTouches=" + maskAllUserTouches +
                 ", maskAllImages=" + maskAllImages +
+                ", autoStart=" + autoStart +
                 ", textMaskingStrategy=" + textMaskingStrategy +
                 ", customMaskingRules=" + customMaskingRules +
                 ", maskedViewClasses=" + maskedViewClasses +

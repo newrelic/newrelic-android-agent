@@ -853,10 +853,16 @@ public class AndroidAgentImpl implements
             // SessionReplay not yet initialized - initialize in FULL mode
             log.debug("recordReplay: Initializing SessionReplay in FULL mode");
             try {
+                // The launch path only creates the reporter when it starts the recorder (mode != OFF).
+                // With auto_start=false the launch mode is OFF, so on a fresh install (no cached
+                // config for PayloadController.initialize() to act on) the reporter doesn't exist
+                // yet, and every frame captured below would be dropped at harvest.
+                PayloadController.ensureSessionReplayReporterInitialized(AgentConfiguration.getInstance());
                 SessionReplayModeManager.getInstance().transitionTo(SessionReplayMode.FULL, "APIRecordReplay");
                 SessionReplay.initSessionReplay(SessionReplayMode.FULL);
                 AnalyticsControllerImpl.getInstance().setAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED, true);
                 activateLoggingForSessionReplay();
+                SessionReplay.markStartedByApi();
                 log.info("recordReplay: SessionReplay initialized in FULL mode");
                 return true;
             } catch (Exception e) {
@@ -871,6 +877,9 @@ public class AndroidAgentImpl implements
                 // Already in FULL mode, idempotent success
                 log.debug("recordReplay: Already recording in FULL mode");
                 activateLoggingForSessionReplay();
+                // The app asked for this recording even though sampling already started it, so it
+                // must survive the harvest-connected re-roll like any other API start.
+                SessionReplay.markStartedByApi();
                 return true;
 
             case ERROR:
@@ -879,6 +888,7 @@ public class AndroidAgentImpl implements
                 if (modeChanged) {
                     AnalyticsControllerImpl.getInstance().setAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED, true);
                     activateLoggingForSessionReplay();
+                    SessionReplay.markStartedByApi();
                     log.info("recordReplay: Transitioned from ERROR to FULL mode");
                     return true;
                 } else {
@@ -1002,7 +1012,17 @@ public class AndroidAgentImpl implements
             agentConfiguration.setOfflineSessionReplayStore(new FileOfflineSessionReplayStore(context));
 
             sessionReplayConfiguration.processCustomMaskingRules();
-            AnalyticsControllerImpl.getInstance().setAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED, true);
+            if (mode != SessionReplayMode.OFF) {
+                AnalyticsControllerImpl.getInstance().setAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED, true);
+            } else if (SessionReplay.getCurrentMode() == null) {
+                // Nothing records at the start of this session (not sampled, or auto_start is false
+                // and the app has not called recordReplay()), so don't tag its events with hasReplay,
+                // and don't carry the attribute over from a previous session. recordReplay() sets it
+                // when recording actually starts. A re-evaluation inside a session that is already
+                // initialized (getCurrentMode() != null) leaves it alone: pauseReplay() documents that
+                // hasReplay stays true for the rest of a session that recorded.
+                AnalyticsControllerImpl.getInstance().removeAttribute(AnalyticsAttribute.SESSION_REPLAY_ENABLED);
+            }
             Handler uiHandler = new Handler(Looper.getMainLooper());
             SessionReplay.initialize(((Application) context.getApplicationContext()), uiHandler, agentConfiguration, mode);
 
@@ -1022,24 +1042,11 @@ public class AndroidAgentImpl implements
     }
 
     /**
-     * Determines the appropriate SessionReplay recording mode based on the sampling configuration.
-     *
-     * Logic:
-     * - If isSampled() is true: use FULL mode (continuous recording and sending)
-     * - Else if isErrorSampled() is true: use ERROR mode (buffering only, send on error)
-     * - Otherwise: use OFF mode (no recording)
-     *
-     * @param config The SessionReplayConfiguration with sampling rates
-     * @return The determined SessionReplayMode
+     * Determines the SessionReplay recording mode for a session start or re-evaluation.
+     * See {@link SessionReplayConfiguration#resolveStartMode} for the rules.
      */
     private static SessionReplayMode determineRecordingMode(SessionReplayConfiguration config) {
-        if (config.isSampled()) {
-            return SessionReplayMode.FULL;
-        } else if (config.isErrorSampled()) {
-            return SessionReplayMode.ERROR;
-        } else {
-            return SessionReplayMode.OFF;
-        }
+        return config.resolveStartMode(SessionReplay.isStartedByApi());
     }
 
     /*
